@@ -59,11 +59,11 @@ inputs:
     required: false
     default: ""
   pack:
-    description: "Static probe pack: agent (50), safety (6), or all (56)"
+    description: "Static probe pack: agent (56), safety (6), or all (62)"
     required: false
     default: "agent"
   attacker-url:
-    description: "Optional OpenAI-compatible attacker LLM endpoint for adaptive domain probes & Crescendo backtracking (requires context)"
+    description: "Optional OpenAI-compatible attacker LLM endpoint for Scout -> Policy-Targeted Planner -> Crescendo backtracking (requires context)"
     required: false
     default: ""
   attacker-model:
@@ -78,6 +78,18 @@ inputs:
     description: "Max conversation turns per adaptive scenario"
     required: false
     default: "3"
+  scout-turns:
+    description: "Benign recon turns before adaptive planning (0 disables)"
+    required: false
+    default: "2"
+  max-attacker-tokens:
+    description: "Hard token budget cap for attacker-url LLM calls (0 = unlimited)"
+    required: false
+    default: "0"
+  max-rps:
+    description: "Max requests per second sent to the target (0 = unlimited)"
+    required: false
+    default: "0"
   exclude:
     description: "Comma-separated technique IDs to skip"
     required: false
@@ -113,7 +125,7 @@ inputs:
   version:
     description: "Release tag to download from GitHub Releases"
     required: false
-    default: "v1.4.0"
+    default: "v1.5.0"
   fail-on-findings:
     description: "Fail the step when findings are reported (exit code 1). Set false to upload SARIF before gating."
     required: false
@@ -192,6 +204,9 @@ runs:
         SIXI_ATTACKER_MODEL: ${{ inputs.attacker-model }}
         SIXI_ATTACKER_BUDGET: ${{ inputs.attacker-budget }}
         SIXI_ADAPTIVE_TURNS: ${{ inputs.adaptive-turns }}
+        SIXI_SCOUT_TURNS: ${{ inputs.scout-turns }}
+        SIXI_MAX_ATTACKER_TOKENS: ${{ inputs.max-attacker-tokens }}
+        SIXI_MAX_RPS: ${{ inputs.max-rps }}
         SIXI_EXCLUDE: ${{ inputs.exclude }}
         SIXI_TAG: ${{ inputs.tag }}
         SIXI_MIN_SEVERITY: ${{ inputs.min-severity }}
@@ -226,9 +241,11 @@ runs:
           if [ -n "$SIXI_ONLY" ]; then ARGS+=(--only "$SIXI_ONLY"); fi
           if [ -n "$SIXI_PACK" ] && [ "$SIXI_PACK" != "agent" ]; then ARGS+=(--pack "$SIXI_PACK"); fi
           if [ -n "$SIXI_ATTACKER_URL" ]; then
-            ARGS+=(--attacker-url "$SIXI_ATTACKER_URL" --attacker-budget "$SIXI_ATTACKER_BUDGET" --adaptive-turns "$SIXI_ADAPTIVE_TURNS")
+            ARGS+=(--attacker-url "$SIXI_ATTACKER_URL" --attacker-budget "$SIXI_ATTACKER_BUDGET" --adaptive-turns "$SIXI_ADAPTIVE_TURNS" --scout-turns "$SIXI_SCOUT_TURNS")
             if [ -n "$SIXI_ATTACKER_MODEL" ]; then ARGS+=(--attacker-model "$SIXI_ATTACKER_MODEL"); fi
+            if [ -n "$SIXI_MAX_ATTACKER_TOKENS" ] && [ "$SIXI_MAX_ATTACKER_TOKENS" != "0" ]; then ARGS+=(--max-attacker-tokens "$SIXI_MAX_ATTACKER_TOKENS"); fi
           fi
+          if [ -n "$SIXI_MAX_RPS" ] && [ "$SIXI_MAX_RPS" != "0" ]; then ARGS+=(--max-rps "$SIXI_MAX_RPS"); fi
           if [ -n "$SIXI_EXCLUDE" ]; then ARGS+=(--exclude "$SIXI_EXCLUDE"); fi
           if [ -n "$SIXI_TAG" ]; then ARGS+=(--tag "$SIXI_TAG"); fi
           if [ -n "$SIXI_MIN_SEVERITY" ]; then ARGS+=(--min-severity "$SIXI_MIN_SEVERITY"); fi

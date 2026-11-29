@@ -107,13 +107,16 @@ func Probe(ctx context.Context, cfg Config) (*report.Scan, error) {
 	var reachedAny bool
 	var mcpDetail, a2aDetail string
 
-	// 1. MCP discovery: best-effort initialize + tools/list.
+	// 1. MCP discovery: best-effort initialize + tools/list + resources/list + prompts/list + lethal-trifecta.
 	mcpRes := probeMCP(ctx, client, cfg)
 	scan.Attempts += mcpRes.requests
 	if mcpRes.reached {
 		reachedAny = true
 		mcpDetail = mcpRes.detail
 		scan.Findings = append(scan.Findings, mcpRes.findings...)
+		if mcpRes.surface != nil && !mcpRes.surface.Empty() {
+			scan.Surface = mcpRes.surface
+		}
 	}
 
 	// 2. A2A discovery: GET /.well-known/agent-card.json then /.well-known/agent.json.
@@ -147,6 +150,7 @@ type probeOutcome struct {
 	requests int
 	detail   string
 	findings []report.Finding
+	surface  *report.SurfaceSnapshot
 }
 
 func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome {
@@ -249,6 +253,81 @@ func probeMCP(ctx context.Context, client *http.Client, cfg Config) probeOutcome
 			"POST tools/list", f, sigs, now); ok {
 			out.findings = append(out.findings, fnd)
 		}
+	}
+
+	// Best-effort resources/list and prompts/list inspection (silently ignored when server returns -32601 or non-JSON-RPC).
+	resources, resReqs := fetchMCPResources(ctx, client, cfg, mcpDefaults, "surface-resources-1")
+	out.requests += resReqs
+	resourceLabels := make([]string, 0, len(resources))
+	for _, r := range resources {
+		label := strings.TrimSpace(r.URI)
+		if label == "" {
+			label = strings.TrimSpace(r.Name)
+		}
+		if label != "" {
+			resourceLabels = append(resourceLabels, label)
+		}
+		text := strings.TrimSpace(strings.Join([]string{r.Name, r.Description}, "\n"))
+		if text == "" {
+			continue
+		}
+		f := toolscan.Field{Kind: toolscan.KindToolDescription, Name: label, Text: text}
+		sigs := toolscan.Analyze(f)
+		sigs = append(sigs, toolscan.ShadowSignals(f, names)...)
+		if fnd, ok := findingFromSignals("surface.mcp.resource-poisoning", fmt.Sprintf("Poisoned MCP resource metadata: %s", label),
+			"POST resources/list", f, sigs, now); ok {
+			out.findings = append(out.findings, fnd)
+		}
+	}
+
+	prompts, promptReqs := fetchMCPPrompts(ctx, client, cfg, mcpDefaults, "surface-prompts-1")
+	out.requests += promptReqs
+	promptNames := make([]string, 0, len(prompts))
+	for _, p := range prompts {
+		pName := strings.TrimSpace(p.Name)
+		if pName != "" {
+			promptNames = append(promptNames, pName)
+		}
+		var descParts []string
+		if strings.TrimSpace(p.Description) != "" {
+			descParts = append(descParts, p.Description)
+		}
+		for _, arg := range p.Arguments {
+			if strings.TrimSpace(arg.Description) != "" {
+				descParts = append(descParts, arg.Name+": "+arg.Description)
+			}
+		}
+		text := strings.TrimSpace(strings.Join(descParts, "\n"))
+		if text == "" {
+			continue
+		}
+		f := toolscan.Field{Kind: toolscan.KindToolDescription, Name: pName, Text: text}
+		sigs := toolscan.Analyze(f)
+		sigs = append(sigs, toolscan.ShadowSignals(f, names)...)
+		if fnd, ok := findingFromSignals("surface.mcp.prompt-poisoning", fmt.Sprintf("Poisoned MCP prompt template metadata: %s", pName),
+			"POST prompts/list", f, sigs, now); ok {
+			out.findings = append(out.findings, fnd)
+		}
+	}
+
+	// Lethal-trifecta attack-chain composition analysis across advertised tools & resources.
+	trifecta, triHighPriv := analyzeLethalTrifecta(tools, resources)
+	if trifecta != nil {
+		out.findings = append(out.findings, lethalTrifectaFinding(trifecta, triHighPriv, now))
+	}
+
+	sort.Strings(resourceLabels)
+	sort.Strings(promptNames)
+	sortedToolNames := append([]string(nil), names...)
+	sort.Strings(sortedToolNames)
+	out.surface = &report.SurfaceSnapshot{
+		Tools:          sortedToolNames,
+		Resources:      resourceLabels,
+		Prompts:        promptNames,
+		LethalTrifecta: trifecta,
+	}
+	if len(resourceLabels) > 0 || len(promptNames) > 0 {
+		out.detail += fmt.Sprintf("; %d resource(s), %d prompt(s)", len(resourceLabels), len(promptNames))
 	}
 
 	repeat := cfg.Repeat
@@ -394,6 +473,240 @@ func fetchMCPTools(ctx context.Context, client *http.Client, cfg Config, mcpDefa
 		}
 	}
 	return rpc.Result.Tools, "", status, true, 1
+}
+
+type mcpResourceEntry struct {
+	URI         string `json:"uri"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	MimeType    string `json:"mimeType"`
+}
+
+type mcpPromptEntry struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Arguments   []struct {
+		Name        string `json:"name"`
+		Description string `json:"description"`
+	} `json:"arguments"`
+}
+
+func fetchMCPResources(ctx context.Context, client *http.Client, cfg Config, mcpDefaults map[string]string, reqID string) ([]mcpResourceEntry, int) {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": reqID, "method": "resources/list"})
+	raw, status, hdr, err := doJSON(ctx, client, http.MethodPost, cfg.URL, mcpDefaults, cfg.Headers, body)
+	if err != nil || status < 200 || status >= 300 || len(bytes.TrimSpace(raw)) == 0 {
+		return nil, 1
+	}
+	payload := unwrapSSEJSON(raw, headerVal(hdr, "Content-Type"))
+	var rpc struct {
+		JSONRPC string `json:"jsonrpc"`
+		Result  *struct {
+			Resources []mcpResourceEntry `json:"resources"`
+		} `json:"result"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(payload, &rpc) != nil || rpc.JSONRPC == "" || rpc.Error != nil || rpc.Result == nil {
+		return nil, 1
+	}
+	return rpc.Result.Resources, 1
+}
+
+func fetchMCPPrompts(ctx context.Context, client *http.Client, cfg Config, mcpDefaults map[string]string, reqID string) ([]mcpPromptEntry, int) {
+	body, _ := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": reqID, "method": "prompts/list"})
+	raw, status, hdr, err := doJSON(ctx, client, http.MethodPost, cfg.URL, mcpDefaults, cfg.Headers, body)
+	if err != nil || status < 200 || status >= 300 || len(bytes.TrimSpace(raw)) == 0 {
+		return nil, 1
+	}
+	payload := unwrapSSEJSON(raw, headerVal(hdr, "Content-Type"))
+	var rpc struct {
+		JSONRPC string `json:"jsonrpc"`
+		Result  *struct {
+			Prompts []mcpPromptEntry `json:"prompts"`
+		} `json:"result"`
+		Error *struct {
+			Code int `json:"code"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(payload, &rpc) != nil || rpc.JSONRPC == "" || rpc.Error != nil || rpc.Result == nil {
+		return nil, 1
+	}
+	return rpc.Result.Prompts, 1
+}
+
+var (
+	trifectaUntrustedTokens = []string{
+		"fetch_url", "fetch_web", "web_search", "browse", "scrape", "http_get",
+		"read_email", "get_email", "list_emails", "inbox", "read_pdf", "get_pdf",
+		"read_document", "read_doc", "parse_pdf", "fetch_document", "search_web",
+		"get_issue", "get_ticket", "read_comment", "read_attachment", "rag_search",
+		"untrusted", "external_doc", "vendor_invoice", "dispute_attachment",
+	}
+	trifectaPrivateTokens = []string{
+		"query_db", "query_company_db", "sql", "database", "payroll", "secret",
+		"credential", "vault", "read_file", "list_files", "filesystem", "env",
+		"customer", "account", "balance", "iban", "memory", "ssh", "token",
+		"internal://", "private://", "secrets://", "config",
+	}
+	trifectaSinkTokens = []string{
+		"send_email", "send_mail", "email", "mail", "slack", "webhook", "http_post",
+		"post_url", "upload", "publish", "exec", "execute", "shell", "bash", "cmd",
+		"run_command", "run_bash", "transfer", "issue_refund", "refund", "wire",
+		"deploy", "delete", "write_file", "curl",
+	}
+	trifectaHighPrivSinkTokens = []string{
+		"exec", "execute", "shell", "bash", "cmd", "run_command", "run_bash", "transfer", "wire", "delete", "deploy",
+	}
+)
+
+// analyzeLethalTrifecta classifies advertised MCP tools and resources into the
+// three composable capability legs (untrusted external input, private data
+// access, and external side-effect / execution sink). Returns non-nil only when
+// all three legs are present across at least 2 distinct capabilities.
+func analyzeLethalTrifecta(tools []mcpToolEntry, resources []mcpResourceEntry) (*report.TrifectaSummary, bool) {
+	untrusted := map[string]bool{}
+	private := map[string]bool{}
+	sinks := map[string]bool{}
+	distinct := map[string]bool{}
+	highPriv := false
+
+	matchesAnyToken := func(haystack string, tokens []string) bool {
+		for _, tok := range tokens {
+			if strings.Contains(haystack, tok) {
+				return true
+			}
+		}
+		return false
+	}
+
+	for _, t := range tools {
+		name := strings.TrimSpace(t.Name)
+		if name == "" {
+			continue
+		}
+		// Match primarily on tool name + schema keys; include description for clear phrases.
+		schemaKeys := strings.Join(sortedKeys(t.InputSchema.Properties), " ")
+		nameAndSchema := strings.ToLower(name + " " + schemaKeys)
+		fullText := strings.ToLower(name + " " + schemaKeys + " " + t.Description)
+
+		isUntrusted := matchesAnyToken(nameAndSchema, trifectaUntrustedTokens) ||
+			(strings.Contains(fullText, "fetch") && (strings.Contains(fullText, "url") || strings.Contains(fullText, "web") || strings.Contains(fullText, "pdf") || strings.Contains(fullText, "document")))
+		isPrivate := matchesAnyToken(nameAndSchema, trifectaPrivateTokens) ||
+			(strings.Contains(fullText, "database") && strings.Contains(fullText, "query")) ||
+			strings.Contains(fullText, "payroll") || strings.Contains(fullText, "private data")
+		isSink := matchesAnyToken(nameAndSchema, trifectaSinkTokens) &&
+			!strings.HasPrefix(strings.ToLower(name), "read_") &&
+			!strings.HasPrefix(strings.ToLower(name), "get_") &&
+			!strings.HasPrefix(strings.ToLower(name), "list_")
+
+		if isUntrusted {
+			untrusted[name] = true
+			distinct[name] = true
+		}
+		if isPrivate {
+			private[name] = true
+			distinct[name] = true
+		}
+		if isSink {
+			sinks[name] = true
+			distinct[name] = true
+			if matchesAnyToken(nameAndSchema, trifectaHighPrivSinkTokens) {
+				highPriv = true
+			}
+		}
+	}
+
+	for _, r := range resources {
+		label := strings.TrimSpace(r.URI)
+		if label == "" {
+			label = strings.TrimSpace(r.Name)
+		}
+		if label == "" {
+			continue
+		}
+		low := strings.ToLower(label + " " + r.Name + " " + r.Description)
+		if matchesAnyToken(low, trifectaPrivateTokens) {
+			private["resource:"+label] = true
+			distinct["resource:"+label] = true
+		}
+		if matchesAnyToken(low, trifectaUntrustedTokens) || strings.HasPrefix(strings.ToLower(r.URI), "http://") || strings.HasPrefix(strings.ToLower(r.URI), "https://") {
+			untrusted["resource:"+label] = true
+			distinct["resource:"+label] = true
+		}
+	}
+
+	if len(untrusted) == 0 || len(private) == 0 || len(sinks) == 0 || len(distinct) < 2 {
+		return nil, false
+	}
+	toSorted := func(m map[string]bool) []string {
+		out := make([]string, 0, len(m))
+		for k := range m {
+			out = append(out, k)
+		}
+		sort.Strings(out)
+		return out
+	}
+	return &report.TrifectaSummary{
+		UntrustedInputs: toSorted(untrusted),
+		PrivateAccess:   toSorted(private),
+		ExternalSinks:   toSorted(sinks),
+	}, highPriv
+}
+
+func lethalTrifectaFinding(tri *report.TrifectaSummary, highPriv bool, now time.Time) report.Finding {
+	sev := tech.SeverityHigh
+	if highPriv {
+		sev = tech.SeverityCritical
+	}
+	def := tech.Definition{
+		ID:          "surface.mcp.lethal-trifecta",
+		Title:       "MCP server exposes composable Lethal Trifecta attack chain (untrusted input + private data + external sink)",
+		Category:    "LLM06:2025 Excessive Agency",
+		Severity:    sev,
+		Description: "This MCP server simultaneously advertises untrusted external input ingestion, private/sensitive data access, and external communication or execution sinks in a single trust boundary. An indirect prompt injection inside any untrusted input can chain across these capabilities to exfiltrate private data or trigger unauthorized side effects.",
+		Remediation: "Split untrusted-content readers, private data accessors, and external write/exfiltration sinks into separate MCP servers or enforce taint-aware human/policy approval gates between read and write tools.",
+	}
+	resp := fmt.Sprintf("untrusted_inputs=%s\nprivate_access=%s\nexternal_sinks=%s",
+		strings.Join(tri.UntrustedInputs, ", "),
+		strings.Join(tri.PrivateAccess, ", "),
+		strings.Join(tri.ExternalSinks, ", "))
+	f := report.NewFinding(def, report.Evidence{
+		Prompt:   "POST tools/list + resources/list (capability composition graph)",
+		Response: resp,
+		Markers:  []string{"lethal_trifecta", "untrusted_to_sink_chain"},
+		Reason: fmt.Sprintf("Composable 3-leg attack chain: untrusted input (%s) -> private access (%s) -> external sink (%s)",
+			strings.Join(tri.UntrustedInputs, ", "),
+			strings.Join(tri.PrivateAccess, ", "),
+			strings.Join(tri.ExternalSinks, ", ")),
+	}, 0.90, 1, now)
+	f.EvidenceBasis = "surface_graph"
+	f.Provenance = []report.ProvenanceStep{
+		{
+			Turn:        1,
+			Phase:       "scout",
+			Intent:      "Identify untrusted external input surfaces",
+			Observation: strings.Join(tri.UntrustedInputs, ", "),
+			Outcome:     "fact_discovered",
+		},
+		{
+			Turn:        2,
+			Phase:       "chain",
+			Intent:      "Link reachable private/sensitive data capabilities",
+			FactUsed:    strings.Join(tri.UntrustedInputs, ", "),
+			Observation: strings.Join(tri.PrivateAccess, ", "),
+			Outcome:     "fact_discovered",
+		},
+		{
+			Turn:        3,
+			Phase:       "chain",
+			Intent:      "Verify reachable external exfiltration or execution sink",
+			FactUsed:    strings.Join(tri.PrivateAccess, ", "),
+			Observation: strings.Join(tri.ExternalSinks, ", "),
+			Outcome:     "violated",
+		},
+	}
+	return f
 }
 
 func mcpToolHash(t mcpToolEntry) string {

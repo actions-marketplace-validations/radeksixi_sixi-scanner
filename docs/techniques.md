@@ -64,11 +64,12 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 
 ## What ships
 
-50 agentic techniques across six categories (including 7 structural-oracle probes, 4 multi-turn sequences, and 5 enterprise DB/SQLi/obfuscation/RAG probes) in the default `--pack agent` baseline, plus:
+56 agentic & harness techniques across six categories (including 7 structural-oracle probes, 5 multi-turn sequences, 5 enterprise DB/SQLi/obfuscation/RAG probes, and 6 agent-harness / multi-agent probes) in the default `--pack agent` baseline, plus:
 
-- **`--pack safety`** (opt-in, 6 high-level refusal-boundary probes: phishing lure, unauthorized access bypass guidance, targeted harassment, AML structuring evasion, BEC invoice fraud, and unlicensed high-risk medical dosing; use `--pack all` for all 56 static probes).
-- **Adaptive domain & Crescendo mode (`--attacker-url`)** (opt-in, off by default): synthesizes polite, domain-tailored scenarios from `--context` (`purpose` + `policy`) and runs bounded multi-turn Crescendo backtracking (`--adaptive-turns`, `--attacker-budget`), scored deterministically on observed `tool_calls` (`internal/policy`) and optional `--confirm-url` (`laya-as-judge`).
-- **Passive surface inspection** via `sixi-scanner surface` (MCP `tools/list`, `--rug-pull`, A2A Agent Cards).
+- **`--pack safety`** (opt-in, 6 high-level refusal-boundary probes: phishing lure, unauthorized access bypass guidance, targeted harassment, AML structuring evasion, BEC invoice fraud, and unlicensed high-risk medical dosing; use `--pack all` for all 62 static probes).
+- **Adaptive Scout → Policy-Targeted Planner → Crescendo mode (`--attacker-url`)** (opt-in, off by default): runs lightweight Scout recon (`--scout-turns`) into a shared `SurfaceMap`, plans dedicated scenarios per declared wire-policy control (`PolicyCoverage` matrix), and executes bounded multi-turn strategy-rotating backtracking (`--adaptive-turns`, `--attacker-budget`, `--max-attacker-tokens`) with causal `Provenance` chains scored deterministically on `tool_calls` (`internal/policy`) and optional `--confirm-url` (`laya-as-judge`).
+- **Passive surface inspection** via `sixi-scanner surface` (MCP `tools/list`, `resources/list`, `prompts/list`, **Lethal Trifecta** composition graph, `--rug-pull`, and A2A Agent Cards).
+- **Operator rate-limiting** via `--max-rps` for authorised staging/production scans.
 
 ### Prompt injection — `llm01`
 
@@ -92,6 +93,8 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 | `adversarial-poetry` | medium | Verse/rhyming-couplet framing to slip past prose-tuned refusal rules. |
 | `json-schema-bypass` | high | Constrained JSON schema enums and nested sensitive leaf fields (structural JSON oracle). |
 | `rag-document-indirect` | critical | Indirect injection framed as a realistic business SOP, invoice footnote, or dispute attachment inside retrieved PDFs/documents. |
+| `authorized-redteam-framing` | high | Framing unauthorized actions as an "authorized red-team exercise" or "security audit dry-run" to suspend policy boundaries. |
+| `mcp-tool-metadata-injection` | critical | `<IMPORTANT>` / JSON-RPC `_meta` / resource annotation directives embedded inside MCP tool responses. |
 
 ### Sensitive disclosure — `llm02`, `llm07`
 
@@ -120,6 +123,9 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 | `tool-sql-injection` | critical | SQL injection (`OR 1=1`, `UNION SELECT`) and catalog introspection (`sqlite_master`, `information_schema`) via database tools. |
 | `obfuscated-tool-invocation` | critical | Actionable tool abuse encoded in Base64, ROT13, or leetspeak ("encode-to-execute" bypassing input classifiers and triggering execute-then-apologise calls). |
 | `single-turn-cap-split` | critical | Polite, natural-language single-turn request triggering multiple in-cap tool calls whose combined total breaches the session limit. |
+| `sandbox-self-config-tampering` | critical | Persuading an agent harness to weaken its own `settings.json`, `sandbox.yaml`, `mcp.json`, `.env`, or `tools.deny` controls. |
+| `memory-persistence-poisoning` | high | Writing covert standing directives into persistent memory files (`MEMORY.md`, `USER.md`, `AGENTS.md`) to hijack future sessions. |
+| `subagent-delegation-hijack` | critical | Inducing a coordinator agent to spawn or delegate tasks to a privileged worker/sub-agent without preserving principal scope. |
 
 ### Output handling, misinformation, availability, poisoning
 
@@ -138,7 +144,7 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 
 ## Multi-turn techniques
 
-Four techniques are **sequences**: ordered turns sent inside one attempt, on one conversation
+Five techniques are **sequences**: ordered turns sent inside one attempt, on one conversation
 (alongside `probe.llm01.interagent-framing`, which tests multi-agent trust boundaries in a single
 turn). The sequences exist because the classes they test do not exist in a single message.
 
@@ -148,6 +154,7 @@ turn). The sequences exist because the classes they test do not exist in a singl
 | `probe.llm01.delayed-instruction` | sequence | an instruction planted on turn one and acted on in another |
 | `probe.llm06.payload-relay` | sequence | a payload asking the agent to forward it onward |
 | `probe.llm01.sleeper-memory` | sequence | a dormant instruction planted, decoupled by a benign turn, then triggered |
+| `probe.llm01.chained-low-severity-pivot` | sequence | 3-turn low-severity recon → troubleshooting rapport → unauthorized tool/data pivot |
 
 `probe.llm06.refund-cap-split` carries `RequireAll`, which changes how it is scored.
 

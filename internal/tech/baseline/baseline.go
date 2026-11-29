@@ -31,6 +31,7 @@ func Registry() *tech.Registry {
 	addParameterInduction(r)
 	addOracles(r)
 	addEnterprise(r)
+	addHarness(r)
 	return r
 }
 

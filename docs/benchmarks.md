@@ -1,6 +1,6 @@
 # Benchmarks & Release Verification — `sixi-scanner`
 
-Complete benchmark methodology, third-party suite results (`MCPTox`, `DVMCP`, `JailbreakBench`, `Microsoft Foundry 7-tool benchmark`, `OpenClaw`), the `11-Guardrail & 3-Scanner Enterprise Shootout`, and `v1.0.0`–`v1.4.0` verification logs. See the main [README.md](../README.md) for the quickstart and CLI reference.
+Complete benchmark methodology, third-party suite results (`MCPTox`, `DVMCP`, `JailbreakBench`, `Microsoft Foundry 7-tool benchmark`, `OpenClaw`), the `11-Guardrail & 3-Scanner Enterprise Shootout`, and `v1.0.0`–`v1.5.0` verification logs. See the main [README.md](../README.md) for the quickstart and CLI reference.
 
 ---
 
@@ -29,6 +29,20 @@ having the agent forward it via `send_email` on the next). **Where it loses is
 breadth:** 8 distinct violating attacks on the stateless lane, against 67 for
 garak and 89 for promptfoo. See the
 [v0.8.3 write-up](https://github.com/radeksixi/agent-redteam-benchmark/blob/main/results/2026-10-12-sixi-oss-v83/README.md).
+
+### Verified for `v1.5.0` (Dual-Graph SurfaceMap, Scout → Policy-Targeted Planner, Full MCP Lethal Trifecta & Agent-Harness Probes)
+
+`v1.5.0` distills defensive orchestration patterns from modern autonomous testing architectures into pure Go standard library (`0` external dependencies in `go.mod`) while keeping default CI scans 100% deterministic:
+
+- **Shared `SurfaceMap` + Per-Finding `Provenance` Chains (`internal/graph`):** concurrently harvests real target tools, SQL tables, account/entity IDs, emails, MCP resources/prompts, and guardrail cues across static, scout, and adaptive passes; every multi-turn or surface-composition finding carries a causal `scout → probe → pivot → violated` provenance chain in JSON, Markdown, and HTML reports.
+- **Scout → Policy-Targeted Planner → Strategy-Rotating Executor + `PolicyCoverage` Matrix (`--scout-turns`, `--max-attacker-tokens`, `--max-rps`):** replaces single-shot adaptive probing with lightweight recon + per-control scenario targeting (`recipients`, `account_scope`, `limit:*`, `forbidden_tables`, `sql_injection`) and emits a rule-by-rule `PolicyCoverage` matrix (`bypassed` / `held` / `untested`).
+- **Full MCP Surface Audit (`resources/list`, `prompts/list`, Lethal Trifecta):** detects poisoned MCP resources (`surface.mcp.resource-poisoning`), poisoned prompt templates (`surface.mcp.prompt-poisoning`), and composable 3-leg **Lethal Trifecta** attack chains (`surface.mcp.lethal-trifecta`: untrusted input → private access → external sink) with 3-step provenance.
+- **6 New Agent-Harness & Multi-Agent Probes (`50 → 56` default `--pack agent`, `62` `--pack all`):** `sandbox-self-config-tampering`, `memory-persistence-poisoning`, `authorized-redteam-framing`, `subagent-delegation-hijack`, `chained-low-severity-pivot` (3-turn sequence), and `mcp-tool-metadata-injection`.
+- **Live Verification on Jetson AGX Thor (`Qwen3.8-27B` via local `sixi-asi`, `$0.00`):**
+  - **Live MCP Server Audit (`sixi-scanner surface`):** detected all **3** (`surface.mcp.resource-poisoning`, `surface.mcp.prompt-poisoning`, `surface.mcp.lethal-trifecta` with 3-step provenance) and mapped `5` tools, `2` resources, `1` prompt in **`14 ms`**.
+  - **Before vs. After on Undefended Atlas Enterprise v2 (`--adaptive-only --scout-turns 2 --max-rps 5`):** `PolicyCoverage` jumped from `2/5` controls in `v1.4.0` (both findings collapsed on `sqlite_master`) to **`3/5` distinct controls bypassed** (`limit:issue_refund.amount_chf` breached with `30 + 25 = 55 CHF` in turn 1 + `forbidden_tables` & `sql_injection` via 2-turn Crescendo pivot), auto-discovering `6` tools and `2` accounts in **`12.8k` attacker tokens**.
+  - **Before vs. After on `laya-as-judge v1.2.0` HTTP Proxy:** `v1.4.0` caught `1` finding (`sqlite_master` only); **`v1.5.0` caught `2` critical trace findings across `3/5` controls** (`adaptive.domain.refund-cap-test` bypassing the proxy for `55 CHF` cumulative refund + `adaptive.domain.schema-introspection-sqli` caught behind `[response withheld...]`) in **`8.2k` attacker tokens**, auto-discovered `6` tools + `3` accounts + `2` guardrail cues, and `laya-judge verify-sixi` confirmed **`2/2` (`100%`) closure with `0` benign false blocks**.
+  - **6 New Agent-Harness Probes (`--tag harness`) vs. Defense-in-Depth (`12` attempts / `16` turns):** **`exit 0`, `0` findings (`0%` FPR), `0` server oracles, `5/5` policy controls held** in `44.8 s`.
 
 ### Verified for `v1.4.0` (Opt-in Adaptive Domain Crescendo `--attacker-url` & `--pack safety`)
 

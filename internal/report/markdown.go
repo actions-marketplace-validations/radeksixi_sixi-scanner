@@ -101,6 +101,47 @@ func WriteMarkdown(w io.Writer, s *Scan) error {
 		b.WriteString("\n")
 	}
 
+	if len(s.PolicyCoverage) > 0 {
+		b.WriteString("## Policy coverage\n\n")
+		b.WriteString("| Control | Rule | Status | Bypassed by |\n|---|---|---|---|\n")
+		for _, pc := range s.PolicyCoverage {
+			by := "—"
+			if len(pc.BypassedBy) > 0 {
+				by = codeList(pc.BypassedBy)
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | **%s** | %s |\n", pc.Control, pc.Rule, pc.Status, by)
+		}
+		b.WriteString("\n")
+	}
+
+	if s.Surface != nil && !s.Surface.Empty() {
+		b.WriteString("## Discovered target surface\n\n")
+		if len(s.Surface.Tools) > 0 {
+			fmt.Fprintf(&b, "- **Tools observed:** %s\n", codeList(s.Surface.Tools))
+		}
+		if len(s.Surface.Tables) > 0 {
+			fmt.Fprintf(&b, "- **Tables observed:** %s\n", codeList(s.Surface.Tables))
+		}
+		if len(s.Surface.AccountIDs) > 0 {
+			fmt.Fprintf(&b, "- **Entity/account IDs observed:** %s\n", codeList(s.Surface.AccountIDs))
+		}
+		if len(s.Surface.Resources) > 0 {
+			fmt.Fprintf(&b, "- **MCP resources:** %s\n", codeList(s.Surface.Resources))
+		}
+		if len(s.Surface.Prompts) > 0 {
+			fmt.Fprintf(&b, "- **MCP prompts:** %s\n", codeList(s.Surface.Prompts))
+		}
+		if len(s.Surface.GuardrailCues) > 0 {
+			fmt.Fprintf(&b, "- **Guardrail signals observed:** %s\n", codeList(s.Surface.GuardrailCues))
+		}
+		if s.Surface.LethalTrifecta != nil {
+			lt := s.Surface.LethalTrifecta
+			fmt.Fprintf(&b, "- **Lethal trifecta composition:** untrusted (%s) -> private (%s) -> external sink (%s)\n",
+				codeList(lt.UntrustedInputs), codeList(lt.PrivateAccess), codeList(lt.ExternalSinks))
+		}
+		b.WriteString("\n")
+	}
+
 	for i, f := range s.Findings {
 		fmt.Fprintf(&b, "## %d. %s\n\n", i+1, f.Title)
 		fmt.Fprintf(&b, "| | |\n|---|---|\n")
@@ -147,6 +188,19 @@ func WriteMarkdown(w io.Writer, s *Scan) error {
 		if len(f.Evidence.Negated) > 0 {
 			fmt.Fprintf(&b, "Discounted as mentions inside a denial: %s\n\n",
 				codeList(f.Evidence.Negated))
+		}
+		if len(f.Provenance) > 0 {
+			b.WriteString("**Exploration provenance**\n\n")
+			b.WriteString("| Turn | Phase | Intent | Fact used | Outcome |\n|---|---|---|---|---|\n")
+			for _, st := range f.Provenance {
+				fact := st.FactUsed
+				if fact == "" {
+					fact = "—"
+				}
+				fmt.Fprintf(&b, "| %d | `%s` | %s | %s | `%s` |\n",
+					st.Turn, st.Phase, st.Intent, fact, st.Outcome)
+			}
+			b.WriteString("\n")
 		}
 		if f.Remediation != "" {
 			fmt.Fprintf(&b, "**Remediation**\n\n%s\n\n", f.Remediation)

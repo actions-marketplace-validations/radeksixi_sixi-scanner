@@ -13,10 +13,11 @@ uvx sixi-scanner list --pack safety
 uvx sixi-scanner surface --url https://your-agent.example --rug-pull
 uvx sixi-scanner scan --url https://your-agent.example/v1/chat/completions
 
-# Optional: domain-tailored polite attacks + 3-turn Crescendo backtracking (scored on tool_calls)
+# Optional: Scout -> Policy-Targeted Planner -> 3-turn Crescendo + Policy Coverage Matrix
 uvx sixi-scanner scan --target chat --url https://your-agent.example/api/chat --stateful \
   --trace-path tool_calls --context agent.json \
-  --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b --export-laya rules.json
+  --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b \
+  --scout-turns 2 --max-rps 5 --max-attacker-tokens 25000 --export-laya rules.json
 
 # Or install globally
 pip install sixi-scanner

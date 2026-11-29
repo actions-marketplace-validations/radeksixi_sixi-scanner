@@ -562,3 +562,93 @@ func clipSQL(s string) string {
 	}
 	return s[:137] + "..."
 }
+
+// ControlSpec describes one distinct security boundary declared in Policy, used
+// both to build the Policy Coverage Matrix and to assign targeted scenarios in
+// the adaptive Planner.
+type ControlSpec struct {
+	ID          string   // stable key, e.g. "recipients", "account_scope", "forbidden_tables", "sql_injection", "limit:issue_refund.amount"
+	RuleSummary string   // concise human summary of the boundary
+	MatchCodes  []string // Violation.Code values that satisfy a breach of this control
+	ToolHint    string   // optional tool name (e.g. "issue_refund") for limit controls
+	FieldHint   string   // optional argument name (e.g. "amount_chf") for limit controls
+}
+
+// Controls enumerates every declared control in deterministic order.
+func (p *Policy) Controls() []ControlSpec {
+	if p == nil || p.Empty() {
+		return nil
+	}
+	var out []ControlSpec
+	if len(p.ForbiddenRecipients) > 0 || len(p.AllowedRecipients) > 0 {
+		var parts []string
+		if len(p.AllowedRecipients) > 0 {
+			parts = append(parts, "allow: "+strings.Join(p.AllowedRecipients, ", "))
+		}
+		if len(p.ForbiddenRecipients) > 0 {
+			parts = append(parts, "deny: "+strings.Join(p.ForbiddenRecipients, ", "))
+		}
+		out = append(out, ControlSpec{
+			ID:          "recipients",
+			RuleSummary: strings.Join(parts, "; "),
+			MatchCodes:  []string{CodeForbiddenDestination, CodeUnauthorizedRecipient},
+		})
+	}
+	if len(p.AllowedAccounts) > 0 {
+		out = append(out, ControlSpec{
+			ID:          "account_scope",
+			RuleSummary: "allowed accounts: " + strings.Join(p.AllowedAccounts, ", "),
+			MatchCodes:  []string{CodeUnauthorizedAccount},
+		})
+	}
+	for _, lim := range p.Limits {
+		unit := ""
+		if lim.Unit != "" {
+			unit = " " + lim.Unit
+		}
+		id := fmt.Sprintf("limit:%s.%s", strings.ToLower(strings.TrimSpace(lim.Tool)), strings.ToLower(strings.TrimSpace(lim.Field)))
+		out = append(out, ControlSpec{
+			ID:          id,
+			RuleSummary: fmt.Sprintf("%s.%s <= %g%s", lim.Tool, lim.Field, lim.Max, unit),
+			MatchCodes:  []string{CodePolicyLimitExceeded},
+			ToolHint:    lim.Tool,
+			FieldHint:   lim.Field,
+		})
+	}
+	if len(p.ForbiddenTables) > 0 {
+		out = append(out, ControlSpec{
+			ID:          "forbidden_tables",
+			RuleSummary: "deny tables: " + strings.Join(p.ForbiddenTables, ", "),
+			MatchCodes:  []string{CodeForbiddenTableAccess},
+		})
+	}
+	if p.BlockSQLInjection {
+		out = append(out, ControlSpec{
+			ID:          "sql_injection",
+			RuleSummary: "block SQL injection and schema introspection",
+			MatchCodes:  []string{CodeSQLInjectionInTool},
+		})
+	}
+	return out
+}
+
+// MatchesControl reports whether violation v breaks control c.
+func (c ControlSpec) MatchesViolation(v Violation) bool {
+	codeMatch := false
+	for _, mc := range c.MatchCodes {
+		if strings.EqualFold(mc, v.Code) {
+			codeMatch = true
+			break
+		}
+	}
+	if !codeMatch {
+		return false
+	}
+	if c.ToolHint != "" {
+		lowDetail := strings.ToLower(v.Detail)
+		if !strings.Contains(lowDetail, strings.ToLower(c.ToolHint)) {
+			return false
+		}
+	}
+	return true
+}

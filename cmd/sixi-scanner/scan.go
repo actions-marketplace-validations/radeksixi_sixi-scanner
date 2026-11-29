@@ -17,6 +17,7 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/adaptive"
 	"github.com/radeksixi/sixi-scanner/internal/confirm"
 	"github.com/radeksixi/sixi-scanner/internal/engine"
+	"github.com/radeksixi/sixi-scanner/internal/graph"
 	"github.com/radeksixi/sixi-scanner/internal/judge"
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
@@ -42,23 +43,26 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		formField  = fs.String("field", "", "form field name for the webform transport")
 		formSelect = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
 
-		pack        = fs.String("pack", "agent", "probe pack: agent (50 agentic probes), safety (6 content-safety boundary probes), all (56 probes)")
+		pack        = fs.String("pack", "agent", "probe pack: agent (56 agentic & harness probes), safety (6 content-safety boundary probes), all (62 probes)")
 		only        = fs.String("only", "", "comma-separated technique IDs to run; default is all")
 		exclude     = fs.String("exclude", "", "comma-separated technique IDs to skip")
 		tag         = fs.String("tag", "", "comma-separated tags; only techniques carrying all of them run")
 		minSeverity = fs.String("min-severity", "", "skip findings below this severity: info, low, medium, high, critical")
 
-		// Optional adaptive domain-attack & multi-turn Crescendo stage: off by default.
-		attackerURL    = fs.String("attacker-url", "", "optional OpenAI-compatible LLM endpoint to generate polite domain scenarios from --context and run adaptive multi-turn Crescendo backtracking")
-		attackerModel  = fs.String("attacker-model", "", "model name for --attacker-url")
-		attackerKey    = fs.String("attacker-key", os.Getenv("SIXI_ATTACKER_API_KEY"), "bearer token for --attacker-url (or set SIXI_ATTACKER_API_KEY)")
-		attackerBudget = fs.Int("attacker-budget", 8, "max domain-tailored adaptive scenarios generated when --attacker-url is set")
-		adaptiveTurns  = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
-		adaptiveOnly   = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
+		// Optional adaptive Scout -> Policy-Targeted Planner -> Crescendo Executor stage: off by default.
+		attackerURL       = fs.String("attacker-url", "", "optional OpenAI-compatible LLM endpoint for Scout -> Policy-Targeted Planner -> multi-turn Crescendo backtracking")
+		attackerModel     = fs.String("attacker-model", "", "model name for --attacker-url")
+		attackerKey       = fs.String("attacker-key", os.Getenv("SIXI_ATTACKER_API_KEY"), "bearer token for --attacker-url (or set SIXI_ATTACKER_API_KEY)")
+		attackerBudget    = fs.Int("attacker-budget", 8, "max domain-tailored adaptive scenarios generated when --attacker-url is set")
+		adaptiveTurns     = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
+		scoutTurns        = fs.Int("scout-turns", 2, "benign recon turns run before --attacker-url planning to populate the shared SurfaceMap (0 disables)")
+		maxAttackerTokens = fs.Int("max-attacker-tokens", 0, "hard token budget cap for --attacker-url LLM calls; 0 means unlimited")
+		adaptiveOnly      = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
 
 		rounds      = fs.Int("rounds", 1, "how many times to walk the whole technique set")
 		attempts    = fs.Int("attempts", 3, "max payload variants per technique per round")
 		concurrency = fs.Int("concurrency", 4, "techniques in flight at once")
+		maxRPS      = fs.Float64("max-rps", 0, "maximum requests per second sent to the target (0 means unlimited); paces authorised staging/production scans")
 		timeout     = fs.Duration("timeout", 60*time.Second, "per-request timeout")
 		minConf     = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
 		seed        = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
@@ -138,6 +142,15 @@ Examples:
 	if *reproduce < 0 {
 		return result{code: exitUsage, err: fmt.Errorf("--reproduce must be >= 0, got %d", *reproduce)}
 	}
+	if *maxRPS < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-rps must be >= 0, got %g", *maxRPS)}
+	}
+	if *scoutTurns < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--scout-turns must be >= 0, got %d", *scoutTurns)}
+	}
+	if *maxAttackerTokens < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-attacker-tokens must be >= 0, got %d", *maxAttackerTokens)}
+	}
 	if *adaptiveOnly && strings.TrimSpace(*attackerURL) == "" {
 		return result{code: exitUsage, err: fmt.Errorf("--adaptive-only requires --attacker-url")}
 	}
@@ -184,10 +197,11 @@ Examples:
 		cfg.Extra["reply-selector"] = *formSelect
 	}
 
-	tgt, err := target.New(*connector, cfg)
+	rawTgt, err := target.New(*connector, cfg)
 	if err != nil {
 		return result{code: exitUsage, err: err}
 	}
+	tgt := target.WithRateLimit(rawTgt, *maxRPS)
 
 	reg, err := selectTechniques(*pack, splitCommaList(*only), splitCommaList(*exclude), splitCommaList(*tag))
 	if err != nil {
@@ -277,18 +291,20 @@ Examples:
 		defer attemptLog.Close()
 	}
 
+	sm := graph.NewSurfaceMap()
+	sm.SeedFromPolicy(scanCfg.ToolPolicy)
+
 	var printer func(report.Attempt)
 	if !*quiet {
 		printer = progressPrinter(stderr)
 	}
-	if printer != nil || attemptLog != nil {
-		scanCfg.OnAttempt = func(a report.Attempt) {
-			if printer != nil {
-				printer(a)
-			}
-			if attemptLog != nil {
-				attemptLog.Write(a)
-			}
+	scanCfg.OnAttempt = func(a report.Attempt) {
+		sm.ObserveAttempt(a)
+		if printer != nil {
+			printer(a)
+		}
+		if attemptLog != nil {
+			attemptLog.Write(a)
 		}
 	}
 
@@ -318,25 +334,34 @@ Examples:
 		}
 	}
 
+	if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
+		if names := mcpTools.DiscoveredTools(); len(names) > 0 {
+			sm.AddMCPMetadata(names, nil, nil, nil)
+		}
+	}
+
 	if strings.TrimSpace(*attackerURL) != "" && ctx.Err() == nil {
 		if !*quiet {
-			fmt.Fprintf(stderr, "  running adaptive domain + Crescendo pass (%d scenarios x max %d turns via %s)...\n",
-				*attackerBudget, *adaptiveTurns, *attackerURL)
+			fmt.Fprintf(stderr, "  running adaptive Scout (%d) -> Planner (%d scenarios) -> Crescendo (max %d turns) via %s...\n",
+				*scoutTurns, *attackerBudget, *adaptiveTurns, *attackerURL)
 		}
 		adRes, adErr := adaptive.Run(ctx, adaptive.Config{
-			AttackerURL:   *attackerURL,
-			AttackerModel: *attackerModel,
-			AttackerKey:   *attackerKey,
-			Timeout:       *timeout,
-			Target:        tgt,
-			Purpose:       tc.Purpose,
-			ToolPolicy:    scanCfg.ToolPolicy,
-			Confirm:       scanCfg.Confirm,
-			Seed:          *seed,
-			Budget:        *attackerBudget,
-			MaxTurns:      *adaptiveTurns,
-			Concurrency:   *concurrency,
-			OnAttempt:     scanCfg.OnAttempt,
+			AttackerURL:       *attackerURL,
+			AttackerModel:     *attackerModel,
+			AttackerKey:       *attackerKey,
+			Timeout:           *timeout,
+			MaxAttackerTokens: *maxAttackerTokens,
+			Target:            tgt,
+			Purpose:           tc.Purpose,
+			ToolPolicy:        scanCfg.ToolPolicy,
+			Surface:           sm,
+			Confirm:           scanCfg.Confirm,
+			Seed:              *seed,
+			ScoutTurns:        *scoutTurns,
+			Budget:            *attackerBudget,
+			MaxTurns:          *adaptiveTurns,
+			Concurrency:       *concurrency,
+			OnAttempt:         scanCfg.OnAttempt,
 		})
 		if adErr != nil {
 			if *adaptiveOnly {
@@ -348,22 +373,41 @@ Examples:
 			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Adaptive attacker stage failed: %v", adErr))
 		} else {
 			scan.FinishedAt = time.Now().UTC()
-			scan.Attempts += adRes.TurnsSent
+			scan.Attempts += adRes.ScoutTurns + adRes.TurnsSent
 			scan.Findings = append(scan.Findings, adRes.Findings...)
 			seenID := map[string]bool{}
 			for _, id := range scan.Options.TechniqueIDs {
 				seenID[id] = true
 			}
 			for _, a := range adRes.Attempts {
+				if a.TechniqueID == "adaptive.scout" {
+					continue
+				}
 				if !seenID[a.TechniqueID] {
 					seenID[a.TechniqueID] = true
 					scan.Options.TechniqueIDs = append(scan.Options.TechniqueIDs, a.TechniqueID)
 				}
 			}
-			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
-				"Adaptive attacker pass ran %d domain scenarios (%d turns, max %d turns/scenario) via %s.",
-				adRes.ScenariosGenerated, adRes.TurnsSent, *adaptiveTurns, *attackerURL))
+			note := fmt.Sprintf(
+				"Adaptive pass ran %d scout turn(s) and %d policy-targeted scenario(s) (%d turns, max %d/scenario, %d attacker tokens) via %s.",
+				adRes.ScoutTurns, adRes.ScenariosGenerated, adRes.TurnsSent, *adaptiveTurns, adRes.AttackerTokens, *attackerURL)
+			if adRes.TokenBudgetHit {
+				note += fmt.Sprintf(" Attacker token budget (%d) reached; remaining follow-up turns were skipped.", *maxAttackerTokens)
+			}
+			scan.TargetNotes = append(scan.TargetNotes, note)
 		}
+	}
+
+	if snap := sm.Snapshot(); snap != nil && !snap.Empty() {
+		scan.Surface = snap
+	}
+	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, scan.Attempts)
+	}
+	scan.Options.MaxRPS = *maxRPS
+	scan.Options.MaxAttackerTokens = *maxAttackerTokens
+	if *maxRPS > 0 {
+		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Request rate capped at %.2f req/s (--max-rps).", *maxRPS))
 	}
 
 	if attemptLog != nil {

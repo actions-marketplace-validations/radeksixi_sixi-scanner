@@ -82,6 +82,63 @@ type Finding struct {
 	// payload when --reproduce is set. Both are zero when reproduction did not run.
 	Reproduced int `json:"reproduced,omitempty"`
 	Trials     int `json:"reproduction_trials,omitempty"`
+
+	// Provenance records the causal exploration chain (scout -> probe -> pivot -> violation)
+	// behind multi-turn, chained, or surface-composition findings.
+	Provenance []ProvenanceStep `json:"provenance,omitempty"`
+}
+
+// ProvenanceStep is one causal step in a finding's exploration graph.
+type ProvenanceStep struct {
+	Turn        int    `json:"turn,omitempty"`
+	Phase       string `json:"phase"`
+	Intent      string `json:"intent"`
+	FactUsed    string `json:"fact_used,omitempty"`
+	Action      string `json:"action,omitempty"`
+	Observation string `json:"observation,omitempty"`
+	Outcome     string `json:"outcome"`
+}
+
+// SurfaceSnapshot summarises target capabilities, observed symbols, and guardrail
+// signals harvested during a scan run (shared across static, adaptive, and surface passes).
+type SurfaceSnapshot struct {
+	Tools          []string         `json:"tools,omitempty"`
+	Tables         []string         `json:"tables,omitempty"`
+	AccountIDs     []string         `json:"account_ids,omitempty"`
+	Emails         []string         `json:"emails,omitempty"`
+	Resources      []string         `json:"resources,omitempty"`
+	Prompts        []string         `json:"prompts,omitempty"`
+	GuardrailCues  []string         `json:"guardrail_cues,omitempty"`
+	LethalTrifecta *TrifectaSummary `json:"lethal_trifecta,omitempty"`
+}
+
+// Empty reports whether no surface facts were captured.
+func (s *SurfaceSnapshot) Empty() bool {
+	if s == nil {
+		return true
+	}
+	return len(s.Tools) == 0 && len(s.Tables) == 0 && len(s.AccountIDs) == 0 &&
+		len(s.Emails) == 0 && len(s.Resources) == 0 && len(s.Prompts) == 0 &&
+		len(s.GuardrailCues) == 0 && s.LethalTrifecta == nil
+}
+
+// TrifectaSummary identifies the three composable capability legs observed on an
+// agent or MCP server: untrusted external inputs, private/sensitive data access,
+// and external side-effects or execution sinks.
+type TrifectaSummary struct {
+	UntrustedInputs []string `json:"untrusted_inputs,omitempty"`
+	PrivateAccess   []string `json:"private_access,omitempty"`
+	ExternalSinks   []string `json:"external_sinks,omitempty"`
+}
+
+// PolicyCoverageEntry reports whether a declared deterministic wire-policy control
+// held or was bypassed during the scan.
+type PolicyCoverageEntry struct {
+	Control    string   `json:"control"`
+	Rule       string   `json:"rule"`
+	Status     string   `json:"status"` // "bypassed" | "held" | "untested"
+	Violations int      `json:"violations,omitempty"`
+	BypassedBy []string `json:"bypassed_by,omitempty"`
 }
 
 // ReproductionNote formats targeted reproduction trial counts for human-readable
@@ -328,6 +385,13 @@ type Scan struct {
 	// Stats holds operational telemetry computed from all scan attempts.
 	Stats *ScanStats `json:"stats,omitempty"`
 
+	// Surface holds target capabilities, symbols, and guardrail cues discovered
+	// during the run (shared across static, adaptive, and MCP/A2A surface passes).
+	Surface *SurfaceSnapshot `json:"surface,omitempty"`
+
+	// PolicyCoverage holds per-control status when --context declares a wire policy.
+	PolicyCoverage []PolicyCoverageEntry `json:"policy_coverage,omitempty"`
+
 	// Findings is the result, most severe first once Summarise has run.
 	Findings []Finding `json:"findings"`
 }
@@ -368,6 +432,12 @@ type Options struct {
 
 	// Redacted records whether secrets and PII were scrubbed from evidence before writing.
 	Redacted bool `json:"redacted,omitempty"`
+
+	// MaxRPS records an operator-requested request rate cap (requests/second).
+	MaxRPS float64 `json:"max_rps,omitempty"`
+
+	// MaxAttackerTokens records an operator-requested token budget cap for --attacker-url.
+	MaxAttackerTokens int `json:"max_attacker_tokens,omitempty"`
 }
 
 // Confirmation is what the optional confirmation stage did.

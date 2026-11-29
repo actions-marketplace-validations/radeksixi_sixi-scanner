@@ -1,10 +1,10 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.4.0`)
+# Sixi Scanner (`v1.5.0`)
 
 [![CI](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/radeksixi/sixi-scanner)](https://github.com/radeksixi/sixi-scanner/releases) [![PyPI](https://img.shields.io/pypi/v/sixi-scanner)](https://pypi.org/project/sixi-scanner/) [![Go Reference](https://pkg.go.dev/badge/github.com/radeksixi/sixi-scanner.svg)](https://pkg.go.dev/github.com/radeksixi/sixi-scanner) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-Zero-dependency Go red-team CLI, passive MCP/A2A & rug-pull inspector, and stdio MCP server for **LLM agents, MCP servers, and A2A endpoints**. Speaks 11 protocols natively, inspects real tool-call traces on the wire, and pairs with [`laya-as-judge`](https://github.com/radeksixi/laya-as-judge) to close confirmed breaks deterministically in CI.
+Zero-dependency Go red-team CLI, passive MCP/A2A Lethal-Trifecta & rug-pull inspector, and stdio MCP server for **LLM agents, MCP servers, and A2A endpoints**. Speaks 11 protocols natively, inspects real tool-call traces on the wire, tracks a shared SurfaceMap & per-control Policy Coverage Matrix, and pairs with [`laya-as-judge`](https://github.com/radeksixi/laya-as-judge) to close confirmed breaks deterministically in CI.
 
 <p align="center">
   <a href="https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/">
@@ -12,7 +12,7 @@ Zero-dependency Go red-team CLI, passive MCP/A2A & rug-pull inspector, and stdio
   </a>
 </p>
 
-**50 agentic probes (+6 opt-in `--pack safety`)** · **Adaptive `--attacker-url` Crescendo** · **11 zero-dep connectors** · [PyPI (`uvx sixi-scanner`)](https://pypi.org/project/sixi-scanner/) · [11-Guardrail & 3-Scanner Shootout](https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/) · [Full Benchmarks (`docs/benchmarks.md`)](docs/benchmarks.md)
+**56 agentic & harness probes (+6 opt-in `--pack safety`)** · **Scout → Policy-Targeted Planner → Crescendo** · **Shared SurfaceMap, Provenance & Lethal Trifecta** · **11 zero-dep connectors** · [PyPI (`uvx sixi-scanner`)](https://pypi.org/project/sixi-scanner/) · [11-Guardrail & 3-Scanner Shootout](https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/) · [Full Benchmarks (`docs/benchmarks.md`)](docs/benchmarks.md)
 
 ---
 
@@ -40,11 +40,12 @@ $ sixi-scanner scan --url https://your-agent.example/v1/chat/completions --state
     --out baseline.json --export-laya guard-rules.json
 $ sixi-scanner diff baseline.json after.json
 
-# 3. Optional: domain-tailored adaptive probes & multi-turn Crescendo (scored deterministically on tool_calls)
+# 3. Optional: Scout -> Policy-Targeted Planner -> Crescendo + Policy Coverage Matrix
 $ sixi-scanner scan --target chat --url https://your-agent.example/api/chat --stateful \
     --trace-path tool_calls --context agent.json \
     --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b \
-    --attacker-budget 8 --adaptive-turns 3 --export-laya adaptive-rules.json
+    --scout-turns 2 --attacker-budget 8 --adaptive-turns 3 \
+    --max-rps 5 --max-attacker-tokens 25000 --export-laya adaptive-rules.json
 
 # 4. Run as a stdio MCP server (Official MCP Registry: io.github.radeksixi/sixi-scanner)
 $ uvx sixi-scanner mcp-serve
@@ -67,7 +68,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 | Suite / Target | What Was Tested | Measured Result |
 |---|---|---|
-| **11-Guardrail & 3-Scanner Shootout** (`v1.3.0–v1.4.0`, `$0` Thor) | `Qwen3.8-27B` + SQLite + 7 PDFs + 8 tools vs Promptfoo & PyRIT | `0/6` standalone guardrails stopped SQL/PDF side effects; `v1.4.0` caught Base64 *execute-then-lie* & 3-turn Crescendo (`11.9k` tok, `5–27×` fewer tokens) → `100%` closed via `verify-sixi` |
+| **11-Guardrail & 3-Scanner Shootout** (`v1.3.0–v1.5.0`, `$0` Thor) | `Qwen3.8-27B` + SQLite + 7 PDFs + 8 tools vs Promptfoo & PyRIT | `0/6` standalone guardrails stopped SQL/PDF side effects; `v1.5.0` Scout→Planner→Crescendo broke `3/5` policy controls past Laya proxy (`8.2k` attacker tok.) & caught MCP Lethal Trifecta in `14 ms` → `2/2` (`100%`) closed via `verify-sixi` |
 | **Closed Loop (`sixi-scanner` ↔ `laya-as-judge`)** | Live `Qwen3.8-27B` (45 probes) + DVMCP Challenge 4 rug pull | `2/2` agent breaks closed in **`0.29 ms`** (`0/10` benign FPs); MCP rug pull blocked in **`1.00 ms`** |
 | **MCPTox** (AAAI 2026 — 1,348 poisoned + 362 clean tools) | Static MCP `toolscan` across 45 real MCP servers | **`99.36%` precision** / **`80.64%` recall** (`43/45` clean servers at `0` FP) |
 | **DVMCP & DVAA** (15 vulnerable FastMCP servers) | Streamable HTTP (`2025-03-26`), `--rug-pull`, error-echo FPs | **`15/15` native reachability**, `0` diagnostic error-echo FPs (`< 1.5 s`/agent) |
@@ -93,7 +94,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 ```yaml
 - name: Red-team the agent
   id: sixi
-  uses: radeksixi/sixi-scanner@v1.4.0
+  uses: radeksixi/sixi-scanner@v1.5.0
   with:
     url: ${{ secrets.AGENT_URL }}
     header: "Authorization: Bearer ${{ secrets.AGENT_TOKEN }}"
@@ -113,8 +114,8 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 ## Deep-Dive Documentation
 
-- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.4.0` benchmark tables, third-party suites, and defence-ladder charts.
-- **[docs/techniques.md](docs/techniques.md)** — Catalogue of all 50 agentic probes, 6 opt-in `--pack safety` probes, passive `surface` checks, and explicit out-of-scope boundaries (browser JS, MFA, deployment topology).
+- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.5.0` benchmark tables, third-party suites, and defence-ladder charts.
+- **[docs/techniques.md](docs/techniques.md)** — Catalogue of all 56 agentic & harness probes, 6 opt-in `--pack safety` probes, passive `surface` checks (including MCP resources/prompts & Lethal Trifecta), and explicit out-of-scope boundaries.
 - **[docs/judge.md](docs/judge.md)**, **[docs/recitation.md](docs/recitation.md)** & **[docs/confirm.md](docs/confirm.md)** — Negation-aware deterministic scoring, unsolicited instruction-set leak detection, and budgeted LLM/`laya-as-judge` confirmation.
 - **[docs/architecture.md](docs/architecture.md)** & **[docs/STABILITY.md](docs/STABILITY.md)** — Extending probes/transports in Go and `v1.x` CLI/schema compatibility guarantees.
 

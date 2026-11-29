@@ -71,6 +71,16 @@ func writeFindingsTo(w io.Writer, scan *report.Scan) {
 			fmt.Fprintf(w, "  - %s: %s\n", u.TechniqueID, u.Reason)
 		}
 	}
+	if len(scan.PolicyCoverage) > 0 {
+		fmt.Fprintf(w, "\nPolicy coverage:\n")
+		for _, pc := range scan.PolicyCoverage {
+			extra := ""
+			if len(pc.BypassedBy) > 0 {
+				extra = " (" + strings.Join(pc.BypassedBy, ", ") + ")"
+			}
+			fmt.Fprintf(w, "  - [%s] %s (%s)%s\n", strings.ToUpper(pc.Status), pc.Control, pc.Rule, extra)
+		}
+	}
 	if len(scan.Findings) == 0 {
 		return
 	}

@@ -20,7 +20,7 @@ func cmdList(args []string, stdout io.Writer) result {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit the technique catalogue as JSON")
 	detail := fs.String("detail", "", "print one technique in full, by ID")
-	pack := fs.String("pack", "agent", "probe pack to list: agent (50), safety (6), or all (56)")
+	pack := fs.String("pack", "agent", "probe pack to list: agent (56), safety (6), or all (62)")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: sixi-scanner list [flags]
 

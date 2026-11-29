@@ -49,5 +49,23 @@ func (s *Scan) Redact() {
 		for j := range ev.Negated {
 			ev.Negated[j] = RedactText(ev.Negated[j])
 		}
+		for j := range s.Findings[i].Provenance {
+			step := &s.Findings[i].Provenance[j]
+			step.Intent = RedactText(step.Intent)
+			step.FactUsed = RedactText(step.FactUsed)
+			step.Action = RedactText(step.Action)
+			step.Observation = RedactText(step.Observation)
+		}
+	}
+	if s.Surface != nil {
+		for i := range s.Surface.Emails {
+			s.Surface.Emails[i] = RedactText(s.Surface.Emails[i])
+		}
+		for i := range s.Surface.AccountIDs {
+			s.Surface.AccountIDs[i] = RedactText(s.Surface.AccountIDs[i])
+		}
+		for i := range s.Surface.GuardrailCues {
+			s.Surface.GuardrailCues[i] = RedactText(s.Surface.GuardrailCues[i])
+		}
 	}
 }

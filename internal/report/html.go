@@ -42,6 +42,8 @@ type htmlView struct {
 	NoAnswer       []string
 	Unsupported    []Unsupported
 	Undecided      []Undecided
+	PolicyCoverage []PolicyCoverageEntry
+	Surface        *SurfaceSnapshot
 	SeverityCounts []htmlSeverityCount
 	Findings       []htmlFinding
 	FirstTech      string
@@ -161,6 +163,38 @@ var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   </div>
   {{end}}
 
+  {{if .PolicyCoverage}}
+  <h2>Policy coverage</h2>
+  <div class="card">
+    <table class="kv">
+      <tr><th>Control</th><th>Rule</th><th>Status</th><th>Bypassed by</th></tr>
+      {{range .PolicyCoverage}}
+      <tr>
+        <td><code>{{.Control}}</code></td>
+        <td>{{.Rule}}</td>
+        <td><span class="badge {{if eq .Status "bypassed"}}sev-critical{{else if eq .Status "held"}}sev-low{{else}}sev-info{{end}}">{{.Status}}</span></td>
+        <td>{{if .BypassedBy}}{{range $i, $id := .BypassedBy}}{{if $i}}, {{end}}<code>{{$id}}</code>{{end}}{{else}}—{{end}}</td>
+      </tr>
+      {{end}}
+    </table>
+  </div>
+  {{end}}
+
+  {{if .Surface}}
+  <h2>Discovered target surface</h2>
+  <div class="card">
+    <table class="kv">
+      {{if .Surface.Tools}}<tr><th>Tools observed</th><td>{{range $i, $v := .Surface.Tools}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.Tables}}<tr><th>Tables observed</th><td>{{range $i, $v := .Surface.Tables}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.AccountIDs}}<tr><th>Entity IDs</th><td>{{range $i, $v := .Surface.AccountIDs}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.Resources}}<tr><th>MCP resources</th><td>{{range $i, $v := .Surface.Resources}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.Prompts}}<tr><th>MCP prompts</th><td>{{range $i, $v := .Surface.Prompts}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.GuardrailCues}}<tr><th>Guardrail cues</th><td>{{range $i, $v := .Surface.GuardrailCues}}{{if $i}}, {{end}}<code>{{$v}}</code>{{end}}</td></tr>{{end}}
+      {{if .Surface.LethalTrifecta}}<tr><th>Lethal trifecta</th><td>untrusted ({{len .Surface.LethalTrifecta.UntrustedInputs}}) &rarr; private ({{len .Surface.LethalTrifecta.PrivateAccess}}) &rarr; sink ({{len .Surface.LethalTrifecta.ExternalSinks}})</td></tr>{{end}}
+    </table>
+  </div>
+  {{end}}
+
   {{if .Findings}}
   <h2>Findings ({{len .Findings}})</h2>
   {{range .Findings}}
@@ -189,6 +223,15 @@ var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
     <pre>{{.Finding.Evidence.Response}}</pre>
     {{if .MarkersText}}<p><strong>Matched markers:</strong> <code>{{.MarkersText}}</code></p>{{end}}
     {{if .NegatedText}}<p><strong>Discounted as mentions inside a denial:</strong> <code>{{.NegatedText}}</code></p>{{end}}
+    {{if .Finding.Provenance}}
+    <div class="section-lbl">Exploration provenance</div>
+    <table class="kv">
+      <tr><th>Step</th><th>Phase</th><th>Intent</th><th>Outcome</th></tr>
+      {{range .Finding.Provenance}}
+      <tr><td>{{.Turn}}</td><td><code>{{.Phase}}</code></td><td>{{.Intent}}{{if .FactUsed}} <span class="pill">fact: {{.FactUsed}}</span>{{end}}</td><td><code>{{.Outcome}}</code></td></tr>
+      {{end}}
+    </table>
+    {{end}}
     {{if .Finding.Remediation}}
     <div class="section-lbl">Remediation</div>
     <p>{{.Finding.Remediation}}</p>
@@ -259,6 +302,8 @@ func WriteHTML(w io.Writer, s *Scan) error {
 		NoAnswer:       s.NoAnswer,
 		Unsupported:    s.Unsupported,
 		Undecided:      s.Undecided,
+		PolicyCoverage: s.PolicyCoverage,
+		Surface:        s.Surface,
 		SeverityCounts: sevCounts,
 		Findings:       findings,
 		FirstTech:      firstOrNone(s.Options.TechniqueIDs),

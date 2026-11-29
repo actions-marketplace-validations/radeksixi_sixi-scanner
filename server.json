@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.radeksixi/sixi-scanner",
   "title": "Sixi Scanner",
-  "description": "Zero-dependency red-team scanner, policy-targeted adaptive Crescendo engine, and passive MCP/A2A surface, Lethal Trifecta & rug-pull inspector for LLM agents.",
+  "description": "Zero-dep Go AI agent red-teamer, adaptive Crescendo & MCP Lethal-Trifecta / rug-pull inspector.",
   "version": "1.5.0",
   "repository": {
     "url": "https://github.com/radeksixi/sixi-scanner",

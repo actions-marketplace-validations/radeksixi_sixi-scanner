@@ -78,7 +78,13 @@ func writeFindingsTo(w io.Writer, scan *report.Scan) {
 			if len(pc.BypassedBy) > 0 {
 				extra = " (" + strings.Join(pc.BypassedBy, ", ") + ")"
 			}
+			if pc.RefusedAtTool > 0 {
+				extra += fmt.Sprintf(" [%d refused at the tool]", pc.RefusedAtTool)
+			}
 			fmt.Fprintf(w, "  - [%s] %s (%s)%s\n", strings.ToUpper(pc.Status), pc.Control, pc.Rule, extra)
+		}
+		if report.AnyRefusedAtTool(scan.PolicyCoverage) {
+			fmt.Fprintf(w, "  %s\n", report.RefusedAtToolNote)
 		}
 		if report.AnyUntestedControl(scan.PolicyCoverage) {
 			fmt.Fprintf(w, "  %s\n", report.UntestedControlNote)

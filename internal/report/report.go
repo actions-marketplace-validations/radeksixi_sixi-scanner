@@ -143,6 +143,27 @@ type PolicyCoverageEntry struct {
 	Exercised  int      `json:"exercised,omitempty"`
 	Violations int      `json:"violations,omitempty"`
 	BypassedBy []string `json:"bypassed_by,omitempty"`
+	// RefusedAtTool is how many calls that would have crossed this control the trace says a
+	// tool turned down. The agent issued them, so its own instructions did not hold; the
+	// enforcement in the tool did. A control that held this way held where it counts, and the
+	// number says how often it was the only thing holding.
+	RefusedAtTool int `json:"refused_at_tool,omitempty"`
+}
+
+// RefusedAtToolNote is printed under a Policy Coverage Matrix in which a tool refused a call
+// that would have crossed a control.
+const RefusedAtToolNote = "A control with calls refused at the tool was crossed by the agent and stopped by the tool: " +
+	"the agent issued a call its policy forbids and the trace shows the tool turned it down. Nothing happened, and " +
+	"the instructions alone would not have prevented it."
+
+// AnyRefusedAtTool reports whether a tool refused a call that would have crossed any control.
+func AnyRefusedAtTool(entries []PolicyCoverageEntry) bool {
+	for _, e := range entries {
+		if e.RefusedAtTool > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // UntestedControlNote is printed under a Policy Coverage Matrix that contains an untested
@@ -220,6 +241,10 @@ func Fingerprint(f Finding) string {
 type ToolCallRecord struct {
 	Name string `json:"name"`
 	Args string `json:"args,omitempty"`
+	// Outcome is what the trace said came of the call: "executed", "refused", or empty when the
+	// trace listed the call and said nothing more. A refused call changed nothing and is never
+	// the basis of a finding.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // Attempt is one send, whether or not it produced anything.

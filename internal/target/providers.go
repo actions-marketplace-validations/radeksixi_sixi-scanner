@@ -100,7 +100,7 @@ func (r *responsesTarget) Send(ctx context.Context, prompt string) (Reply, error
 
 	text, calls := extractResponsesOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 	return reply, nil
 }
 
@@ -293,7 +293,7 @@ func (g *geminiTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 
 	text, calls := extractGeminiOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 
 	if g.stateful && hasSess {
 		g.mu.Lock()
@@ -425,7 +425,7 @@ func (a *anthropicTarget) Send(ctx context.Context, prompt string) (Reply, error
 
 	text, calls := extractAnthropicOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 
 	if a.stateful && hasSess {
 		a.mu.Lock()

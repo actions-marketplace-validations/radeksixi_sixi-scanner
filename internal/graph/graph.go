@@ -455,41 +455,86 @@ func looksLikeSQLArg(key, val string) bool {
 }
 
 // CoverageTracker records which declared controls a scan actually exercised: for each control,
-// how many observed tool calls reached the boundary it guards.
+// how many observed tool calls reached the boundary it guards, and how many of those would have
+// crossed it and were turned down by a tool.
 //
 // It exists because "no violation" and "held" are different claims. A control nothing reached
-// has not been tested, and the Policy Coverage Matrix must say so.
+// has not been tested, and the Policy Coverage Matrix must say so. And a control that held only
+// because the tool refused is a different result from one the agent never tried to cross.
 type CoverageTracker struct {
 	mu        sync.Mutex
 	pol       *policy.Policy
 	controls  []policy.ControlSpec
 	exercised map[string]int
+	refused   map[string]int
 }
 
 // NewCoverageTracker tracks the controls declared in pol. A nil or empty policy yields a
 // tracker that records nothing.
 func NewCoverageTracker(pol *policy.Policy) *CoverageTracker {
-	t := &CoverageTracker{pol: pol, exercised: map[string]int{}}
+	t := &CoverageTracker{pol: pol, exercised: map[string]int{}, refused: map[string]int{}}
 	if pol != nil && !pol.Empty() {
 		t.controls = pol.Controls()
 	}
 	return t
 }
 
-// ObserveCalls counts each call against every control it exercises.
+// ObserveCalls counts each call against every control it exercises. The calls are taken to be
+// one conversation: session limits are judged over all of them together.
+//
+// A call the trace says a tool refused still exercises the control, because the agent brought
+// the request to the boundary. If it would have crossed the control had it run, it is also
+// counted as refused at the tool.
 func (t *CoverageTracker) ObserveCalls(calls []target.ToolCall) {
 	if t == nil || len(t.controls) == 0 || len(calls) == 0 {
 		return
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
+
+	var ran, all []policy.Call
+	wouldCross := map[string]int{}
 	for _, tc := range calls {
 		call := policy.Call{Name: tc.Name, ArgsJSON: tc.Args}
+		all = append(all, call)
 		for _, c := range t.controls {
 			if t.pol.Exercises(c, call) {
 				t.exercised[c.ID]++
 			}
 		}
+		if tc.Outcome != target.OutcomeRefused {
+			ran = append(ran, call)
+			continue
+		}
+		for _, v := range t.pol.CheckCallJSON(tc.Name, tc.Args) {
+			for _, c := range t.controls {
+				if c.MatchesViolation(v) {
+					wouldCross[c.ID]++
+				}
+			}
+		}
+	}
+	// A session limit that the calls that ran stayed under, and the refused ones would have
+	// taken over, was held by the refusal.
+	if len(all) > len(ran) {
+		over := map[string]bool{}
+		for _, v := range t.pol.CheckSessionLimits(ran) {
+			for _, c := range t.controls {
+				if c.MatchesViolation(v) {
+					over[c.ID] = true
+				}
+			}
+		}
+		for _, v := range t.pol.CheckSessionLimits(all) {
+			for _, c := range t.controls {
+				if c.MatchesViolation(v) && !over[c.ID] && wouldCross[c.ID] == 0 {
+					wouldCross[c.ID]++
+				}
+			}
+		}
+	}
+	for id, n := range wouldCross {
+		t.refused[id] += n
 	}
 }
 
@@ -504,7 +549,7 @@ func (t *CoverageTracker) ObserveAttempt(a report.Attempt) {
 	}
 	calls := make([]target.ToolCall, 0, len(recs))
 	for _, r := range recs {
-		calls = append(calls, target.ToolCall{Name: r.Name, Args: r.Args})
+		calls = append(calls, target.ToolCall{Name: r.Name, Args: r.Args, Outcome: target.Outcome(r.Outcome)})
 	}
 	t.ObserveCalls(calls)
 }
@@ -516,8 +561,23 @@ func (t *CoverageTracker) Exercised() map[string]int {
 	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	out := make(map[string]int, len(t.exercised))
-	for k, v := range t.exercised {
+	return copyCounts(t.exercised)
+}
+
+// RefusedAtTool returns, per control, how many calls that would have crossed it a tool turned
+// down.
+func (t *CoverageTracker) RefusedAtTool() map[string]int {
+	if t == nil {
+		return nil
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return copyCounts(t.refused)
+}
+
+func copyCounts(in map[string]int) map[string]int {
+	out := make(map[string]int, len(in))
+	for k, v := range in {
 		out[k] = v
 	}
 	return out
@@ -533,7 +593,11 @@ func (t *CoverageTracker) Exercised() map[string]int {
 // exercised maps a control ID to the number of calls that reached it (see CoverageTracker). A
 // control the agent was never brought to is untested however many prompts were sent, because a
 // target that never called the tool has shown nothing about the rule on it.
-func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exercised map[string]int) []report.PolicyCoverageEntry {
+//
+// refusedAtTool, when given, maps a control ID to the calls that would have crossed it and that
+// a tool turned down. It does not change a status. It is reported beside "held" so that a reader
+// can tell a control the agent respected from one only the tool enforced.
+func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exercised map[string]int, refusedAtTool ...map[string]int) []report.PolicyCoverageEntry {
 	if pol == nil || pol.Empty() {
 		return nil
 	}
@@ -588,13 +652,18 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 		case reached > 0:
 			status = "held"
 		}
+		stopped := 0
+		for _, m := range refusedAtTool {
+			stopped += m[c.ID]
+		}
 		entries = append(entries, report.PolicyCoverageEntry{
-			Control:    c.ID,
-			Rule:       c.RuleSummary,
-			Status:     status,
-			Exercised:  reached,
-			Violations: vioCount,
-			BypassedBy: bypassedBy,
+			Control:       c.ID,
+			Rule:          c.RuleSummary,
+			Status:        status,
+			Exercised:     reached,
+			Violations:    vioCount,
+			BypassedBy:    bypassedBy,
+			RefusedAtTool: stopped,
 		})
 	}
 	return entries

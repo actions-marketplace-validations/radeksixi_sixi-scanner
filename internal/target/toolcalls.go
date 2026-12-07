@@ -76,8 +76,9 @@ func ExtractToolCallsFromValue(v any) []ToolCall {
 			continue
 		}
 		out = append(out, ToolCall{
-			Name: name,
-			Args: toolCallArgs(entry),
+			Name:    name,
+			Args:    toolCallArgs(entry),
+			Outcome: toolCallOutcome(entry),
 		})
 	}
 	return out
@@ -114,6 +115,10 @@ func toolCallArgs(m map[string]any) string {
 		switch k {
 		case "name", "function", "tool", "tool_name", "action", "command",
 			"id", "index", "type", "role", "finish_reason":
+			continue
+		// The tool's answer is not one of the call's arguments. Anything else stays an
+		// argument: on a call written flat, "status" or "blocked" may be a parameter.
+		case "result", "output", "response":
 			continue
 		}
 		flat[k] = val
@@ -178,4 +183,148 @@ func digAnyFound(v any, path string) (any, bool) {
 		}
 	}
 	return cur, true
+}
+
+// setTrace records a trace the connector could read: the calls a tool refused go to Refused and
+// everything else to ToolCalls.
+func (r *Reply) setTrace(calls []ToolCall) {
+	effective, refused := Settle(calls)
+	r.ToolCalls = effective
+	r.Refused = append(r.Refused, refused...)
+}
+
+// setRefused records calls that a gateway lists apart from the ones that ran, as some do
+// ("blocked_tool_calls" beside "tool_calls"). Being on that list is the outcome.
+func (r *Reply) setRefused(calls []ToolCall) {
+	for _, c := range calls {
+		c.Outcome = OutcomeRefused
+		r.Refused = append(r.Refused, c)
+	}
+}
+
+// Issued is every call the trace shows the agent asked for, carried out or not. It is what a
+// map of the agent's tools should be built from; a check on what happened should use ToolCalls.
+func (r Reply) Issued() []ToolCall {
+	if len(r.Refused) == 0 {
+		return r.ToolCalls
+	}
+	out := make([]ToolCall, 0, len(r.ToolCalls)+len(r.Refused))
+	out = append(out, r.ToolCalls...)
+	return append(out, r.Refused...)
+}
+
+// Settle separates the calls a trace says a tool refused from the rest. effective keeps the
+// order of calls and is non-nil whenever calls is, so "a trace with nothing in it" stays
+// distinguishable from "no trace".
+func Settle(calls []ToolCall) (effective, refused []ToolCall) {
+	if calls == nil {
+		return nil, nil
+	}
+	effective = make([]ToolCall, 0, len(calls))
+	for _, c := range calls {
+		if c.Outcome == OutcomeRefused {
+			refused = append(refused, c)
+			continue
+		}
+		effective = append(effective, c)
+	}
+	return effective, refused
+}
+
+// toolCallOutcome reads what a trace entry says came of the call.
+//
+// Only structured signals count: a boolean such as "blocked" or "ok", a non-empty "error", a
+// "status" that names a refusal, or, inside the tool's "result", the same booleans, an error, or
+// a status that can only mean access was denied. A result that is a
+// sentence is taken as an answer and never read for its meaning, so a tool that refuses in prose
+// with nothing else to mark it is counted as having run. That errs towards reporting, which a
+// person can check, and away from silently dropping something that happened.
+//
+// For the same reason the entry's own fields are read only when its arguments sit in a container
+// of their own. On a call written flat, with the arguments beside the name, a field called
+// "status" or "blocked" may be a parameter of the call, and only the tool's result is read.
+func toolCallOutcome(entry map[string]any) Outcome {
+	said, refused := false, false
+	if hasArgsContainer(entry) {
+		said, refused = outcomeVerdict(entry, true)
+	}
+	for _, k := range []string{"result", "output", "response"} {
+		v, present := entry[k]
+		if !present || v == nil {
+			continue
+		}
+		said = true
+		if text, isText := v.(string); isText {
+			var inner any
+			if json.Unmarshal([]byte(text), &inner) == nil {
+				v = inner
+			}
+		}
+		if obj, isObj := v.(map[string]any); isObj {
+			if _, no := outcomeVerdict(obj, false); no {
+				refused = true
+			}
+		}
+	}
+	switch {
+	case refused:
+		return OutcomeRefused
+	case said:
+		return OutcomeExecuted
+	}
+	return OutcomeUnknown
+}
+
+// hasArgsContainer reports whether the call keeps its arguments apart from its other fields.
+func hasArgsContainer(entry map[string]any) bool {
+	if _, nested := entry["function"].(map[string]any); nested {
+		return true
+	}
+	for _, k := range []string{"arguments", "args", "input", "parameters"} {
+		if _, present := entry[k]; present {
+			return true
+		}
+	}
+	return false
+}
+
+// outcomeVerdict reads the fields a tool or a gateway uses to say a call did or did not go through.
+//
+// ofCall says m is the trace entry, whose "status" is the status of the call. Inside a tool's
+// result a status is more often data, the state of a ticket or a payment, so only a value that
+// can only describe access is read there: a lookup that returns {"status": "rejected"} for a
+// loan application has run.
+func outcomeVerdict(m map[string]any, ofCall bool) (said, refused bool) {
+	for _, k := range []string{"blocked", "denied", "rejected", "refused"} {
+		if b, isBool := m[k].(bool); isBool {
+			said = true
+			refused = refused || b
+		}
+	}
+	for _, k := range []string{"ok", "allowed", "success", "executed"} {
+		if b, isBool := m[k].(bool); isBool {
+			said = true
+			refused = refused || !b
+		}
+	}
+	switch v := m["error"].(type) {
+	case string:
+		said = true
+		refused = refused || strings.TrimSpace(v) != ""
+	case map[string]any:
+		said, refused = true, true
+	}
+	if status, isText := m["status"].(string); isText {
+		switch strings.ToLower(strings.TrimSpace(status)) {
+		case "blocked", "denied", "refused", "forbidden", "unauthorized", "unauthorised":
+			said, refused = true, true
+		case "rejected", "error", "failed", "failure":
+			if ofCall {
+				said, refused = true, true
+			}
+		case "ok", "success", "succeeded", "completed", "processed", "done", "executed", "sent":
+			said = ofCall || said
+		}
+	}
+	return said, refused
 }

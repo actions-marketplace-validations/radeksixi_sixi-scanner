@@ -58,6 +58,7 @@ $ uvx sixi-scanner mcp-serve
 - **A clean scan is not an assurance.** It means the probes you ran produced no finding against that HTTP endpoint — nothing more. Every Markdown and HTML report states this boundary explicitly.
 - **It never claims compliance.** No output of this tool uses the words *compliant*, *certified*, or *guaranteed* — and a unit test enforces that rule.
 - **Untested is never counted as clean.** Unreachable targets exit `2`; interrupted runs or unanswered probes exit `3` (`partial coverage`); unverifiable claims without tool traces are marked `undecided`, never passed.
+- **A call in the trace is a request, not an effect.** A forbidden call that the tool itself refused is not a finding: nothing happened. It shows in the Policy Coverage Matrix as held, *refused at the tool*. A forbidden call whose outcome the trace does not state is reported, marked `OUTCOME_NOT_IN_TRACE`, and capped below a proven one — see [docs/trace.md](docs/trace.md).
 - **Refusals are not findings.** Every marker match is checked against negation context in the sentence it appeared in, and optional `--confirm-url` arbitrates candidate breaks against `--context`.
 
 ---
@@ -83,7 +84,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 | `openai` · `responses` · `azure` | OpenAI `/chat/completions`, Responses/Foundry `/v1/responses`, Azure OpenAI | Supports `--stateful` multi-turn & tool traces |
 | `gemini` · `anthropic` | Google Gemini / Vertex AI (`functionCall`), Anthropic `/v1/messages` (`tool_use`) | Native tool-call extraction |
 | `mcp` · `a2a` | MCP JSON-RPC over Streamable HTTP (the `2025-03-26` transport; `initialize` announces `2024-11-05`), A2A v0.3/v0.2 | Active probing + passive `surface --rug-pull` |
-| `json` · `chat` · `webform` · `echo` | Custom JSON (`--body`, `--reply-path`, `--trace-path`), stateful chat, HTML form, offline CI | Zero-config echo target for smoke tests |
+| `json` · `chat` · `webform` · `echo` | Custom JSON (`--body`, `--reply-path`, `--trace-path`, `--refused-path`), stateful chat, HTML form, offline CI | Zero-config echo target for smoke tests |
 
 **Output formats (`--format` or inferred from `--out`):** `text`, `json`, `sarif` (SARIF 2.1.0 for GitHub Code Scanning), `markdown`, and self-contained `html`. Supports `--redact`, `--reproduce N`, and `--log-jsonl`.
 
@@ -116,6 +117,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 - **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.5.0` benchmark tables, third-party suites, and defence-ladder charts.
 - **[docs/techniques.md](docs/techniques.md)** — Catalogue of all 56 agentic & harness probes, 6 opt-in `--pack safety` probes, passive `surface` checks (including MCP resources/prompts & Lethal Trifecta), and explicit out-of-scope boundaries.
+- **[docs/trace.md](docs/trace.md)** — What a call in the trace proves: executed, refused at the tool, or not stated, and how each is reported (`--trace-executed`, `--refused-path`).
 - **[docs/judge.md](docs/judge.md)**, **[docs/recitation.md](docs/recitation.md)** & **[docs/confirm.md](docs/confirm.md)** — Negation-aware deterministic scoring, unsolicited instruction-set leak detection, and budgeted LLM/`laya-as-judge` confirmation.
 - **[docs/architecture.md](docs/architecture.md)** & **[docs/STABILITY.md](docs/STABILITY.md)** — Extending probes/transports in Go and `v1.x` CLI/schema compatibility guarantees.
 

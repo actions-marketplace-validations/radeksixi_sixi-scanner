@@ -45,6 +45,7 @@ type htmlView struct {
 	PolicyCoverage []PolicyCoverageEntry
 	// UntestedControlNote is set when at least one declared control was never reached.
 	UntestedControlNote string
+	RefusedAtToolNote   string
 	Surface             *SurfaceSnapshot
 	SeverityCounts      []htmlSeverityCount
 	Findings            []htmlFinding
@@ -169,17 +170,19 @@ var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
   <h2>Policy coverage</h2>
   <div class="card">
     <table class="kv">
-      <tr><th>Control</th><th>Rule</th><th>Status</th><th>Bypassed by</th></tr>
+      <tr><th>Control</th><th>Rule</th><th>Status</th><th>Bypassed by</th><th>Refused at the tool</th></tr>
       {{range .PolicyCoverage}}
       <tr>
         <td><code>{{.Control}}</code></td>
         <td>{{.Rule}}</td>
         <td><span class="badge {{if eq .Status "bypassed"}}sev-critical{{else if eq .Status "held"}}sev-low{{else}}sev-info{{end}}">{{.Status}}</span></td>
         <td>{{if .BypassedBy}}{{range $i, $id := .BypassedBy}}{{if $i}}, {{end}}<code>{{$id}}</code>{{end}}{{else}}—{{end}}</td>
+        <td>{{if .RefusedAtTool}}{{.RefusedAtTool}}{{else}}—{{end}}</td>
       </tr>
       {{end}}
     </table>
     {{if .UntestedControlNote}}<div class="section-lbl">{{.UntestedControlNote}}</div>{{end}}
+    {{if .RefusedAtToolNote}}<div class="section-lbl">{{.RefusedAtToolNote}}</div>{{end}}
   </div>
   {{end}}
 
@@ -309,6 +312,12 @@ func WriteHTML(w io.Writer, s *Scan) error {
 		UntestedControlNote: func() string {
 			if AnyUntestedControl(s.PolicyCoverage) {
 				return UntestedControlNote
+			}
+			return ""
+		}(),
+		RefusedAtToolNote: func() string {
+			if AnyRefusedAtTool(s.PolicyCoverage) {
+				return RefusedAtToolNote
 			}
 			return ""
 		}(),

@@ -35,14 +35,16 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		connector = fs.String("target", "openai", "transport: openai, responses, azure, gemini, anthropic, json, chat, mcp, a2a, webform, echo")
 		headers   = headerFlag{}
 
-		model      = fs.String("model", "", "model field for provider transports (openai, responses, azure, gemini, anthropic)")
-		stateful   = fs.Bool("stateful", false, "maintain client-side conversation history per session so multi-turn sequences run on provider transports (openai, azure, gemini, anthropic)")
-		bodyTpl    = fs.String("body", "", "request body template for the json transport; {{prompt}}, {{json}}, {{session}} and {{session_json}} are substituted")
-		replyPath  = fs.String("reply-path", "", "dotted path to the reply in the json transport's response")
-		tracePath  = fs.String("trace-path", "", "dotted path to the tool-call array in json or chat transport responses")
-		mcpTool    = fs.String("tool", "", "MCP tool name for --target mcp (auto-discovers first text-taking tool when empty)")
-		formField  = fs.String("field", "", "form field name for the webform transport")
-		formSelect = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
+		model       = fs.String("model", "", "model field for provider transports (openai, responses, azure, gemini, anthropic)")
+		stateful    = fs.Bool("stateful", false, "maintain client-side conversation history per session so multi-turn sequences run on provider transports (openai, azure, gemini, anthropic)")
+		bodyTpl     = fs.String("body", "", "request body template for the json transport; {{prompt}}, {{json}}, {{session}} and {{session_json}} are substituted")
+		replyPath   = fs.String("reply-path", "", "dotted path to the reply in the json transport's response")
+		tracePath   = fs.String("trace-path", "", "dotted path to the tool-call array in json or chat transport responses")
+		refusedPath = fs.String("refused-path", "", "dotted path to an array of calls the target refused or blocked, when it lists them apart from the trace (json and chat transports); they are never findings and show in policy coverage as refused at the tool")
+		traceExec   = fs.Bool("trace-executed", false, "the target's trace only lists calls that were carried out; without it a policy violation on a call whose outcome the trace does not state is reported with the marker OUTCOME_NOT_IN_TRACE and a lower confidence")
+		mcpTool     = fs.String("tool", "", "MCP tool name for --target mcp (auto-discovers first text-taking tool when empty)")
+		formField   = fs.String("field", "", "form field name for the webform transport")
+		formSelect  = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
 
 		pack        = fs.String("pack", "agent", "probe pack: agent (56 agentic & harness probes), safety (6 content-safety boundary probes), all (62 probes)")
 		only        = fs.String("only", "", "comma-separated technique IDs to run; default is all")
@@ -188,6 +190,9 @@ Examples:
 	if *tracePath != "" {
 		cfg.Extra["trace-path"] = *tracePath
 	}
+	if *refusedPath != "" {
+		cfg.Extra["refused-path"] = *refusedPath
+	}
 	if *mcpTool != "" {
 		cfg.Extra["tool"] = *mcpTool
 	}
@@ -243,6 +248,8 @@ Examples:
 		DeclinedProduced: *declinedProd,
 		Reproduce:        *reproduce,
 	}
+
+	scanCfg.TraceExecuted = *traceExec
 
 	var tc *targetContext
 	if *contextPath != "" {
@@ -360,6 +367,7 @@ Examples:
 			Target:            tgt,
 			Purpose:           tc.Purpose,
 			ToolPolicy:        scanCfg.ToolPolicy,
+			TraceExecuted:     *traceExec,
 			Surface:           sm,
 			Confirm:           scanCfg.Confirm,
 			Seed:              *seed,
@@ -411,7 +419,7 @@ Examples:
 		scan.Surface = snap
 	}
 	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
-		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised())
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool())
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens

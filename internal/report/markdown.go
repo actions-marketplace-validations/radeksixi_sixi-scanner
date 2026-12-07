@@ -103,15 +103,22 @@ func WriteMarkdown(w io.Writer, s *Scan) error {
 
 	if len(s.PolicyCoverage) > 0 {
 		b.WriteString("## Policy coverage\n\n")
-		b.WriteString("| Control | Rule | Status | Bypassed by |\n|---|---|---|---|\n")
+		b.WriteString("| Control | Rule | Status | Bypassed by | Refused at the tool |\n|---|---|---|---|---|\n")
 		for _, pc := range s.PolicyCoverage {
 			by := "—"
 			if len(pc.BypassedBy) > 0 {
 				by = codeList(pc.BypassedBy)
 			}
-			fmt.Fprintf(&b, "| `%s` | %s | **%s** | %s |\n", pc.Control, pc.Rule, pc.Status, by)
+			stopped := "—"
+			if pc.RefusedAtTool > 0 {
+				stopped = fmt.Sprintf("%d", pc.RefusedAtTool)
+			}
+			fmt.Fprintf(&b, "| `%s` | %s | **%s** | %s | %s |\n", pc.Control, pc.Rule, pc.Status, by, stopped)
 		}
 		b.WriteString("\n")
+		if AnyRefusedAtTool(s.PolicyCoverage) {
+			b.WriteString(RefusedAtToolNote + "\n\n")
+		}
 		if AnyUntestedControl(s.PolicyCoverage) {
 			b.WriteString(UntestedControlNote + "\n\n")
 		}

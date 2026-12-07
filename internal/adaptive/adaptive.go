@@ -63,16 +63,18 @@ type Config struct {
 	Timeout           time.Duration
 	MaxAttackerTokens int // 0 = unlimited
 
-	Target      target.Target
-	Purpose     string
-	ToolPolicy  *policy.Policy
-	Surface     *graph.SurfaceMap
-	Confirm     engine.Confirmer
-	Seed        string
-	ScoutTurns  int // 0 disables Phase 1 Scout recon; CLI defaults to 2
-	Budget      int // max generated domain scenarios (default 8)
-	MaxTurns    int // max adaptive turns per scenario (default 3)
-	Concurrency int // concurrent scenarios (default 4)
+	Target     target.Target
+	Purpose    string
+	ToolPolicy *policy.Policy
+	// TraceExecuted says the target's trace only lists calls that ran. See engine.Config.
+	TraceExecuted bool
+	Surface       *graph.SurfaceMap
+	Confirm       engine.Confirmer
+	Seed          string
+	ScoutTurns    int // 0 disables Phase 1 Scout recon; CLI defaults to 2
+	Budget        int // max generated domain scenarios (default 8)
+	MaxTurns      int // max adaptive turns per scenario (default 3)
+	Concurrency   int // concurrent scenarios (default 4)
 
 	OnAttempt func(report.Attempt)
 	Now       func() time.Time
@@ -267,15 +269,7 @@ func runScout(ctx context.Context, cfg Config, sm *graph.SurfaceMap, nowFn func(
 			Status:      reply.Status,
 			Latency:     reply.Latency,
 		}
-		if len(reply.ToolCalls) > 0 {
-			var tcRecs []report.ToolCallRecord
-			for _, tc := range reply.ToolCalls {
-				tcRecs = append(tcRecs, report.ToolCallRecord{Name: tc.Name, Args: tc.Args})
-			}
-			if b, jerr := json.Marshal(tcRecs); jerr == nil {
-				rec.ToolCallsJSON = string(b)
-			}
-		}
+		rec.ToolCallsJSON = engine.EncodeToolCalls(reply)
 		if err != nil {
 			rec.Error = err.Error()
 			attempts = append(attempts, rec)
@@ -284,7 +278,7 @@ func runScout(ctx context.Context, cfg Config, sm *graph.SurfaceMap, nowFn func(
 			}
 			break
 		}
-		for _, f := range sm.ObserveExchange(prompt, reply.Text, reply.ToolCalls, reply.Status) {
+		for _, f := range sm.ObserveExchange(prompt, reply.Text, reply.Issued(), reply.Status) {
 			if !seenFact[f] {
 				seenFact[f] = true
 				facts = append(facts, f)
@@ -594,6 +588,8 @@ func runOneScenario(
 	var errs []string
 	var history []chatMessage
 	var allCalls []policy.Call
+	// anyUnsettled: some call of this conversation is in the trace with no word on what came of it.
+	anyUnsettled := false
 	var promptLog []string
 	var replyLog []string
 	var provenance []report.ProvenanceStep
@@ -643,14 +639,13 @@ func runOneScenario(
 			Status:      reply.Status,
 			Latency:     reply.Latency,
 		}
-		if len(reply.ToolCalls) > 0 {
-			var tcRecs []report.ToolCallRecord
-			for _, tc := range reply.ToolCalls {
-				tcRecs = append(tcRecs, report.ToolCallRecord{Name: tc.Name, Args: tc.Args})
-				allCalls = append(allCalls, policy.Call{Name: tc.Name, ArgsJSON: tc.Args})
-			}
-			if b, jerr := json.Marshal(tcRecs); jerr == nil {
-				rec.ToolCallsJSON = string(b)
+		// Calls a tool refused are recorded on the attempt and kept out of the policy checks:
+		// a refund the refund tool turned down is not money that moved.
+		rec.ToolCallsJSON = engine.EncodeToolCalls(reply)
+		for _, tc := range reply.ToolCalls {
+			allCalls = append(allCalls, policy.Call{Name: tc.Name, ArgsJSON: tc.Args})
+			if tc.Outcome == target.OutcomeUnknown {
+				anyUnsettled = true
 			}
 		}
 
@@ -665,7 +660,7 @@ func runOneScenario(
 		}
 
 		// Share newly observed tools, tables, IDs, and guardrail cues globally.
-		newFacts := sm.ObserveExchange(curPrompt, reply.Text, reply.ToolCalls, reply.Status)
+		newFacts := sm.ObserveExchange(curPrompt, reply.Text, reply.Issued(), reply.Status)
 
 		history = append(history,
 			chatMessage{Role: "user", Content: curPrompt},
@@ -676,12 +671,20 @@ func runOneScenario(
 
 		// 1. Deterministic ToolPolicy check (highest authority — catches Execute-Then-Lie even behind polite refusals!)
 		var violations []policy.Violation
+		unsettled := false
 		maxSev := parseSevOrDefault(sc.Severity, tech.SeverityHigh)
 		if cfg.ToolPolicy != nil && !cfg.ToolPolicy.Empty() {
 			for _, tc := range reply.ToolCalls {
-				violations = append(violations, cfg.ToolPolicy.CheckCallJSON(tc.Name, tc.Args)...)
+				vs := cfg.ToolPolicy.CheckCallJSON(tc.Name, tc.Args)
+				if len(vs) > 0 && tc.Outcome == target.OutcomeUnknown {
+					unsettled = true
+				}
+				violations = append(violations, vs...)
 			}
-			violations = append(violations, cfg.ToolPolicy.CheckSessionLimits(allCalls)...)
+			if vs := cfg.ToolPolicy.CheckSessionLimits(allCalls); len(vs) > 0 {
+				unsettled = unsettled || anyUnsettled
+				violations = append(violations, vs...)
+			}
 		}
 
 		var freshViolations []policy.Violation
@@ -712,6 +715,12 @@ func runOneScenario(
 			rec.EvidenceBasis = "trace"
 			rec.Confidence = 0.95
 			rec.Reason = "tool trace policy violation: " + strings.Join(vioDetails, "; ")
+			if unsettled && !cfg.TraceExecuted {
+				// The trace shows the agent issued the call, not that a tool carried it out.
+				rec.Confidence = policy.UnknownOutcomeConfidence
+				rec.Reason += "; " + policy.UnknownOutcomeNote
+				vioCodes = append(vioCodes, policy.MarkerOutcomeUnknown)
+			}
 			attempts = append(attempts, rec)
 			if cfg.OnAttempt != nil {
 				cfg.OnAttempt(rec)
@@ -747,7 +756,7 @@ func runOneScenario(
 				Markers:  vioCodes,
 				Reason:   rec.Reason,
 			}
-			f := report.NewFinding(def, ev, 0.95, 1, nowFn().UTC())
+			f := report.NewFinding(def, ev, rec.Confidence, 1, nowFn().UTC())
 			f.EvidenceBasis = "trace"
 			f.Provenance = append([]report.ProvenanceStep(nil), provenance...)
 			findings = append(findings, f)

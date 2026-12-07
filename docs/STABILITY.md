@@ -24,6 +24,8 @@
    - No output format emits compliance grades or words such as *compliant*, *certified*, or *guaranteed* (enforced by tests).
    - Unreachable, unsupported, or unadjudicable probes are reported explicitly (`no_answer`, `unsupported`, `undecided`, `not_retested`) rather than folded into a pass.
 
+   - A tool call a trace shows was refused is never the basis of a finding, and a policy finding on a call whose outcome the trace does not state says so (`OUTCOME_NOT_IN_TRACE`). See [trace.md](trace.md). Introduced in `v1.6.0`; before it, every call in a trace was counted whether or not a tool carried it out.
+
 ## What may evolve across `v1.x`
 
 - New probe techniques, payload variants, structural oracles, and surface checks may be added in minor (`v1.y.0`) releases.

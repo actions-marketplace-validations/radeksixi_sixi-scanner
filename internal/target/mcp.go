@@ -304,7 +304,7 @@ func (m *mcpTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 	var resObj map[string]any
 	if json.Unmarshal(result, &resObj) == nil {
 		if calls, ok := ExtractToolCalls(resObj); ok {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	}
 	return reply, nil

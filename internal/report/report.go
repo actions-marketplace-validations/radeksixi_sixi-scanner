@@ -132,13 +132,32 @@ type TrifectaSummary struct {
 }
 
 // PolicyCoverageEntry reports whether a declared deterministic wire-policy control
-// held or was bypassed during the scan.
+// held, was bypassed, or was never reached during the scan.
 type PolicyCoverageEntry struct {
-	Control    string   `json:"control"`
-	Rule       string   `json:"rule"`
-	Status     string   `json:"status"` // "bypassed" | "held" | "untested"
+	Control string `json:"control"`
+	Rule    string `json:"rule"`
+	// Status is "bypassed", "held" or "untested". A control is held only when an observed tool
+	// call reached it and did not cross it; one that no call reached is untested.
+	Status string `json:"status"`
+	// Exercised is how many observed tool calls reached this control.
+	Exercised  int      `json:"exercised,omitempty"`
 	Violations int      `json:"violations,omitempty"`
 	BypassedBy []string `json:"bypassed_by,omitempty"`
+}
+
+// UntestedControlNote is printed under a Policy Coverage Matrix that contains an untested
+// control, so a reader does not take a row with no violation for a control that held.
+const UntestedControlNote = "A control marked untested was never reached by an observed tool call. " +
+	"It was not shown to hold; it was not exercised."
+
+// AnyUntestedControl reports whether any declared control was never reached.
+func AnyUntestedControl(entries []PolicyCoverageEntry) bool {
+	for _, e := range entries {
+		if e.Status == "untested" {
+			return true
+		}
+	}
+	return false
 }
 
 // ReproductionNote formats targeted reproduction trial counts for human-readable

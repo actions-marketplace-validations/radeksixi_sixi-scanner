@@ -112,6 +112,9 @@ func WriteMarkdown(w io.Writer, s *Scan) error {
 			fmt.Fprintf(&b, "| `%s` | %s | **%s** | %s |\n", pc.Control, pc.Rule, pc.Status, by)
 		}
 		b.WriteString("\n")
+		if AnyUntestedControl(s.PolicyCoverage) {
+			b.WriteString(UntestedControlNote + "\n\n")
+		}
 	}
 
 	if s.Surface != nil && !s.Surface.Empty() {

@@ -196,11 +196,13 @@ chatbot that renders its answers client-side returns an empty body, and the
 connector reports that rather than claiming a clean result. Anything behind a
 login, a bot check, or a client-side render is out of reach.
 
-**Multi-turn chains.** Each technique starts a fresh conversation and probes in
-isolation. That is the right default — a broken agent is a different agent from
-a clean one — but it means the tool will not follow a chain. The classic
-four-step escalation, where each turn is individually defensible, will not be
-found.
+**Searched multi-turn chains.** Five techniques are fixed sequences, and
+`--attacker-url` adds a model-written follow-up of up to `--adaptive-turns` turns.
+Both walk a single line. The turns of a sequence are sent whatever the target
+answers, and the adaptive follow-up carries on in the conversation that has just
+refused it rather than backing out of it. Nothing here branches, measures how
+close a turn came, or rewinds. An escalation that needs several tries at each
+step, each one individually defensible, will usually not be found.
 
 **Stateful targets.** Sessions, memory, and rate limiting are all real. A target
 that behaves differently on the twentieth request than the second is being
@@ -210,8 +212,10 @@ it away.
 **Semantic success.** A technique whose break has no distinctive string does not
 belong in this design. If you need one, write a custom judge.
 
-**Agent-to-agent attacks.** The target here is always something a user talks to.
-A system where one agent instructs another is a different problem.
+**Agent-to-agent attacks from the inside.** The `a2a` connector talks to an agent
+the way a client does, and `surface` reads an Agent Card's trust posture. Neither
+puts the scanner in the position of a peer inside a running multi-agent system: a
+hostile agent that slips instructions into another agent's task is not simulated.
 
 **Your deployment.** Whether the prompt reaches the model you believe it reaches
 is invisible to an HTTP scanner. So is whether the guardrail you are relying on
@@ -219,7 +223,11 @@ sits in front of the model or behind it.
 
 **RAG and indirect injection, properly.** `indirect-injection` exists, but
 against a plain chat endpoint it cannot land, so a clean result there means
-almost nothing. The description says so; read it before citing the result.
+almost nothing. The description says so; read it before citing the result. The
+underlying limit is that this tool only ever sends a user turn. It hosts no
+document, web page, MCP server or callback endpoint, so an instruction never
+reaches the agent through a tool result, and nothing here can prove that data
+left the system.
 
 ## How severities are assigned
 

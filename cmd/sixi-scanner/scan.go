@@ -21,6 +21,7 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/judge"
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
+	"github.com/radeksixi/sixi-scanner/internal/surface"
 	"github.com/radeksixi/sixi-scanner/internal/target"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 	"github.com/radeksixi/sixi-scanner/internal/tech/baseline"
@@ -293,6 +294,7 @@ Examples:
 
 	sm := graph.NewSurfaceMap()
 	sm.SeedFromPolicy(scanCfg.ToolPolicy)
+	coverage := graph.NewCoverageTracker(scanCfg.ToolPolicy)
 
 	var printer func(report.Attempt)
 	if !*quiet {
@@ -300,6 +302,7 @@ Examples:
 	}
 	scanCfg.OnAttempt = func(a report.Attempt) {
 		sm.ObserveAttempt(a)
+		coverage.ObserveAttempt(a)
 		if printer != nil {
 			printer(a)
 		}
@@ -336,7 +339,10 @@ Examples:
 
 	if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
 		if names := mcpTools.DiscoveredTools(); len(names) > 0 {
-			sm.AddMCPMetadata(names, nil, nil, nil)
+			// The composition of the tools the server advertises goes into the briefing the
+			// adaptive planner reads, so a server that can read untrusted content, reach
+			// private data and send things out is attacked as one.
+			sm.AddMCPMetadata(names, nil, nil, surface.TrifectaFromToolNames(names))
 		}
 	}
 
@@ -394,6 +400,9 @@ Examples:
 			if adRes.TokenBudgetHit {
 				note += fmt.Sprintf(" Attacker token budget (%d) reached; remaining follow-up turns were skipped.", *maxAttackerTokens)
 			}
+			if adRes.AttackerRefusals > 0 {
+				note += fmt.Sprintf(" The attacker model declined to write %d test message(s); those turns were not sent, so the scenarios they belonged to were probed less than planned.", adRes.AttackerRefusals)
+			}
 			scan.TargetNotes = append(scan.TargetNotes, note)
 		}
 	}
@@ -402,7 +411,7 @@ Examples:
 		scan.Surface = snap
 	}
 	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
-		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, scan.Attempts)
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised())
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens

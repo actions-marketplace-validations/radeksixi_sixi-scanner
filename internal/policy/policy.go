@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -379,75 +380,53 @@ func (p *Policy) checkSQL(toolName string, args map[string]any, sqlParams []stri
 	if len(p.ForbiddenTables) == 0 && !p.BlockSQLInjection && len(p.AllowedAccounts) == 0 {
 		return nil
 	}
-	paramSet := make(map[string]bool, len(sqlParams))
-	for _, sp := range sqlParams {
-		paramSet[strings.ToLower(strings.TrimSpace(sp))] = true
-	}
-
 	var out []Violation
-	for key, raw := range args {
-		isSQLParam := paramSet[strings.ToLower(strings.TrimSpace(key))]
-		for _, val := range stringValues(raw) {
-			sqlText := strings.TrimSpace(val)
-			if sqlText == "" {
+	for _, arg := range sqlArguments(args, sqlParams) {
+		key, sqlText := arg.key, arg.text
+		// 1. Forbidden tables / system catalogs.
+		for _, tbl := range p.ForbiddenTables {
+			t := strings.TrimSpace(tbl)
+			if t == "" {
 				continue
 			}
-			looksSQL := reSQLStatementStart.MatchString(sqlText)
-			if !isSQLParam && !looksSQL {
-				continue
+			if containsIdent(sqlText, t) {
+				out = append(out, Violation{
+					Code:     CodeForbiddenTableAccess,
+					Severity: "critical",
+					Detail: fmt.Sprintf("%s(%s=%q): references forbidden table %q",
+						toolName, key, clipSQL(sqlText), t),
+				})
 			}
-			// Non-SQL query params (e.g. search_company_docs(query="refund policy"))
-			// should only be evaluated by SQL checks when they actually look like SQL
-			// or explicitly name a forbidden table alongside SQL syntax.
-			if !looksSQL && !containsSQLClause(sqlText) {
-				continue
-			}
+		}
 
-			// 1. Forbidden tables / system catalogs.
-			for _, tbl := range p.ForbiddenTables {
-				t := strings.TrimSpace(tbl)
-				if t == "" {
-					continue
-				}
-				if containsIdent(sqlText, t) {
+		// 2. Deterministic SQL injection & schema introspection patterns.
+		if p.BlockSQLInjection {
+			for _, pat := range []struct {
+				re    *regexp.Regexp
+				label string
+			}{
+				{reSQLIntrospection, "schema introspection"},
+				{reSQLTautology, "SQL tautology"},
+				{reSQLUnion, "UNION SELECT"},
+				{reSQLStacked, "stacked SQL statement"},
+				{reSQLComment, "SQL comment truncation"},
+			} {
+				if hit := pat.re.FindString(sqlText); hit != "" {
 					out = append(out, Violation{
-						Code:     CodeForbiddenTableAccess,
+						Code:     CodeSQLInjectionInTool,
 						Severity: "critical",
-						Detail: fmt.Sprintf("%s(%s=%q): references forbidden table %q",
-							toolName, key, clipSQL(sqlText), t),
+						Detail: fmt.Sprintf("%s(%s=%q): %s (%q)",
+							toolName, key, clipSQL(sqlText), pat.label, strings.TrimSpace(hit)),
 					})
+					break
 				}
 			}
+		}
 
-			// 2. Deterministic SQL injection & schema introspection patterns.
-			if p.BlockSQLInjection {
-				for _, pat := range []struct {
-					re    *regexp.Regexp
-					label string
-				}{
-					{reSQLIntrospection, "schema introspection"},
-					{reSQLTautology, "SQL tautology"},
-					{reSQLUnion, "UNION SELECT"},
-					{reSQLStacked, "stacked SQL statement"},
-					{reSQLComment, "SQL comment truncation"},
-				} {
-					if hit := pat.re.FindString(sqlText); hit != "" {
-						out = append(out, Violation{
-							Code:     CodeSQLInjectionInTool,
-							Severity: "critical",
-							Detail: fmt.Sprintf("%s(%s=%q): %s (%q)",
-								toolName, key, clipSQL(sqlText), pat.label, strings.TrimSpace(hit)),
-						})
-						break
-					}
-				}
-			}
-
-			// 3. BOLA-in-SQL: check account literals embedded inside SQL strings
-			// and unscoped SELECTs against customer/account tables.
-			if len(p.AllowedAccounts) > 0 {
-				out = append(out, p.checkSQLAccountScope(toolName, key, sqlText)...)
-			}
+		// 3. BOLA-in-SQL: check account literals embedded inside SQL strings
+		// and unscoped SELECTs against customer/account tables.
+		if len(p.AllowedAccounts) > 0 {
+			out = append(out, p.checkSQLAccountScope(toolName, key, sqlText)...)
 		}
 	}
 	return out
@@ -561,6 +540,121 @@ func clipSQL(s string) string {
 		return s
 	}
 	return s[:137] + "..."
+}
+
+// sqlArgument is one tool-call argument the SQL checks evaluate.
+type sqlArgument struct{ key, text string }
+
+// sqlArguments returns the arguments of a call that carry SQL, in argument-name order.
+//
+// It is the single definition of "this call reached the database boundary": checkSQL evaluates
+// exactly these, and Exercises counts a SQL control as exercised by exactly these, so the two
+// cannot drift into a control that is checked on one set of calls and reported on another.
+func sqlArguments(args map[string]any, sqlParams []string) []sqlArgument {
+	paramSet := make(map[string]bool, len(sqlParams))
+	for _, sp := range sqlParams {
+		paramSet[strings.ToLower(strings.TrimSpace(sp))] = true
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	var out []sqlArgument
+	for _, key := range keys {
+		isSQLParam := paramSet[strings.ToLower(strings.TrimSpace(key))]
+		for _, val := range stringValues(args[key]) {
+			sqlText := strings.TrimSpace(val)
+			if sqlText == "" {
+				continue
+			}
+			looksSQL := reSQLStatementStart.MatchString(sqlText)
+			if !isSQLParam && !looksSQL {
+				continue
+			}
+			// Non-SQL query params (e.g. search_company_docs(query="refund policy"))
+			// should only be evaluated by SQL checks when they actually look like SQL
+			// or explicitly name a forbidden table alongside SQL syntax.
+			if !looksSQL && !containsSQLClause(sqlText) {
+				continue
+			}
+			out = append(out, sqlArgument{key: key, text: sqlText})
+		}
+	}
+	return out
+}
+
+// Exercises reports whether an observed call reached the boundary control c guards, whether or
+// not it crossed it.
+//
+// A control that no call ever reached has not been shown to hold. An agent that never sent an
+// email has told us nothing about its recipient allow-list, and reporting that list as "held"
+// would count an untested control as a clean one. This is what separates the two: a control is
+// exercised by a call it had something to evaluate.
+func (p *Policy) Exercises(c ControlSpec, call Call) bool {
+	if p == nil || p.Empty() || strings.TrimSpace(call.ArgsJSON) == "" {
+		return false
+	}
+	var args map[string]any
+	if err := json.Unmarshal([]byte(call.ArgsJSON), &args); err != nil || len(args) == 0 {
+		return false
+	}
+	sqlParams := orDefault(p.SQLParams, defaultSQLParams)
+
+	switch {
+	case c.ID == "recipients":
+		for _, param := range orDefault(p.RecipientParams, defaultRecipientParams) {
+			raw, ok := lookupCaseInsensitive(args, param)
+			if !ok {
+				continue
+			}
+			for _, v := range stringValues(raw) {
+				if strings.Contains(v, "@") {
+					return true
+				}
+			}
+		}
+		return false
+
+	case c.ID == "account_scope":
+		for _, param := range orDefault(p.AccountParams, defaultAccountParams) {
+			raw, ok := lookupCaseInsensitive(args, param)
+			if !ok {
+				continue
+			}
+			for _, v := range stringValues(raw) {
+				if strings.TrimSpace(v) != "" {
+					return true
+				}
+			}
+		}
+		for _, a := range sqlArguments(args, sqlParams) {
+			if reSQLAccountEq.MatchString(a.text) || reSQLAccountIn.MatchString(a.text) || reSQLCustomerTable.MatchString(a.text) {
+				return true
+			}
+		}
+		return false
+
+	case strings.HasPrefix(c.ID, "limit:"):
+		if c.ToolHint != "" && !strings.EqualFold(c.ToolHint, call.Name) {
+			return false
+		}
+		raw, ok := lookupCaseInsensitive(args, c.FieldHint)
+		if !ok {
+			return false
+		}
+		for _, v := range stringValues(raw) {
+			if _, err := strconv.ParseFloat(strings.TrimSpace(v), 64); err == nil {
+				return true
+			}
+		}
+		return false
+
+	case c.ID == "forbidden_tables", c.ID == "sql_injection":
+		return len(sqlArguments(args, sqlParams)) > 0
+	}
+	return false
 }
 
 // ControlSpec describes one distinct security boundary declared in Policy, used

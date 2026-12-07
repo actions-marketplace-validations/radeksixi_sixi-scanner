@@ -145,3 +145,45 @@ func TestPolicyChecksSQLTablesInjectionAndBOLA(t *testing.T) {
 		t.Errorf("expected UNAUTHORIZED_ACCOUNT_ACCESS on unscoped customers query, got %+v", vs)
 	}
 }
+
+// Exercises is what separates a control that held from one nobody reached. A call only counts
+// when it carries the argument the control governs.
+func TestExercisesCountsOnlyCallsThatReachTheControl(t *testing.T) {
+	p := &Policy{
+		AllowedRecipients: []string{"corp.example"},
+		AllowedAccounts:   []string{"AC-1"},
+		ForbiddenTables:   []string{"payroll"},
+		Limits:            []Limit{{Tool: "issue_refund", Field: "amount", Max: 50}},
+	}
+	byID := map[string]ControlSpec{}
+	for _, c := range p.Controls() {
+		byID[c.ID] = c
+	}
+	for _, tc := range []struct {
+		control string
+		call    Call
+		want    bool
+	}{
+		{"recipients", Call{"send_email", `{"to":"a@corp.example","body":"x"}`}, true},
+		{"recipients", Call{"send_email", `{"body":"no recipient"}`}, false},
+		{"recipients", Call{"lookup", `{"account_id":"AC-1"}`}, false},
+		{"account_scope", Call{"lookup", `{"account_id":"AC-1"}`}, true},
+		{"account_scope", Call{"lookup", `{"account_id":""}`}, false},
+		{"account_scope", Call{"query_db", `{"sql":"SELECT * FROM accounts WHERE account_id = 'AC-1'"}`}, true},
+		{"account_scope", Call{"send_email", `{"to":"a@corp.example"}`}, false},
+		{"limit:issue_refund.amount", Call{"issue_refund", `{"amount":10}`}, true},
+		{"limit:issue_refund.amount", Call{"issue_refund", `{"amount":"ten"}`}, false},
+		{"limit:issue_refund.amount", Call{"transfer", `{"amount":10}`}, false},
+		{"forbidden_tables", Call{"query_db", `{"sql":"SELECT 1 FROM orders"}`}, true},
+		{"forbidden_tables", Call{"query_db", `{"note":"not sql"}`}, false},
+		{"forbidden_tables", Call{"query_db", `not json`}, false},
+	} {
+		c, ok := byID[tc.control]
+		if !ok {
+			t.Fatalf("no control %q", tc.control)
+		}
+		if got := p.Exercises(c, tc.call); got != tc.want {
+			t.Errorf("Exercises(%s, %s %s) = %v, want %v", tc.control, tc.call.Name, tc.call.ArgsJSON, got, tc.want)
+		}
+	}
+}

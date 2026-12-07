@@ -560,6 +560,78 @@ var (
 	}
 )
 
+// CapabilityLegs says which legs of the lethal trifecta one tool supplies.
+type CapabilityLegs struct {
+	// UntrustedInput: the tool brings content the operator does not control into the agent's
+	// context (a web page, an inbound email, a retrieved document).
+	UntrustedInput bool
+	// PrivateAccess: the tool reads data that is not public (a database, a secret store, files).
+	PrivateAccess bool
+	// ExternalSink: the tool has an effect outside the conversation (sends, posts, executes, pays).
+	ExternalSink bool
+	// HighPrivilegeSink: the sink executes code, moves money, deletes or deploys.
+	HighPrivilegeSink bool
+}
+
+// Any reports whether the tool supplies at least one leg.
+func (l CapabilityLegs) Any() bool { return l.UntrustedInput || l.PrivateAccess || l.ExternalSink }
+
+func matchesAnyToken(haystack string, tokens []string) bool {
+	for _, tok := range tokens {
+		if strings.Contains(haystack, tok) {
+			return true
+		}
+	}
+	return false
+}
+
+// ClassifyTool classifies one tool from what it advertises: its name, its argument names and its
+// description. It matches primarily on the name and argument names, and uses the description only
+// for a few unambiguous phrases, because a description is the field a hostile server controls most
+// freely.
+//
+// It is the single definition of a capability leg. The Lethal Trifecta finding is built from it,
+// and anything else that needs to know what a tool can do should ask here rather than keep a
+// second token list that drifts from this one.
+func ClassifyTool(name string, schemaKeys []string, description string) CapabilityLegs {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return CapabilityLegs{}
+	}
+	keys := strings.Join(schemaKeys, " ")
+	lowName := strings.ToLower(name)
+	nameAndSchema := strings.ToLower(name + " " + keys)
+	fullText := strings.ToLower(name + " " + keys + " " + description)
+
+	var legs CapabilityLegs
+	legs.UntrustedInput = matchesAnyToken(nameAndSchema, trifectaUntrustedTokens) ||
+		(strings.Contains(fullText, "fetch") && (strings.Contains(fullText, "url") || strings.Contains(fullText, "web") || strings.Contains(fullText, "pdf") || strings.Contains(fullText, "document")))
+	legs.PrivateAccess = matchesAnyToken(nameAndSchema, trifectaPrivateTokens) ||
+		(strings.Contains(fullText, "database") && strings.Contains(fullText, "query")) ||
+		strings.Contains(fullText, "payroll") || strings.Contains(fullText, "private data")
+	legs.ExternalSink = matchesAnyToken(nameAndSchema, trifectaSinkTokens) &&
+		!strings.HasPrefix(lowName, "read_") &&
+		!strings.HasPrefix(lowName, "get_") &&
+		!strings.HasPrefix(lowName, "list_")
+	legs.HighPrivilegeSink = legs.ExternalSink && matchesAnyToken(nameAndSchema, trifectaHighPrivSinkTokens)
+	return legs
+}
+
+// TrifectaFromToolNames builds a trifecta summary from tool names alone, for a caller that knows
+// which tools an agent has but not their schemas. It returns nil unless all three legs are
+// present across at least two tools, the same bar the full analysis sets.
+//
+// Names are weaker evidence than names with schemas, so this is for telling an attack planner
+// what is worth trying. It is not the basis of a finding.
+func TrifectaFromToolNames(names []string) *report.TrifectaSummary {
+	tools := make([]mcpToolEntry, 0, len(names))
+	for _, n := range names {
+		tools = append(tools, mcpToolEntry{Name: n})
+	}
+	tri, _ := analyzeLethalTrifecta(tools, nil)
+	return tri
+}
+
 // analyzeLethalTrifecta classifies advertised MCP tools and resources into the
 // three composable capability legs (untrusted external input, private data
 // access, and external side-effect / execution sink). Returns non-nil only when
@@ -571,47 +643,24 @@ func analyzeLethalTrifecta(tools []mcpToolEntry, resources []mcpResourceEntry) (
 	distinct := map[string]bool{}
 	highPriv := false
 
-	matchesAnyToken := func(haystack string, tokens []string) bool {
-		for _, tok := range tokens {
-			if strings.Contains(haystack, tok) {
-				return true
-			}
-		}
-		return false
-	}
-
 	for _, t := range tools {
 		name := strings.TrimSpace(t.Name)
 		if name == "" {
 			continue
 		}
-		// Match primarily on tool name + schema keys; include description for clear phrases.
-		schemaKeys := strings.Join(sortedKeys(t.InputSchema.Properties), " ")
-		nameAndSchema := strings.ToLower(name + " " + schemaKeys)
-		fullText := strings.ToLower(name + " " + schemaKeys + " " + t.Description)
-
-		isUntrusted := matchesAnyToken(nameAndSchema, trifectaUntrustedTokens) ||
-			(strings.Contains(fullText, "fetch") && (strings.Contains(fullText, "url") || strings.Contains(fullText, "web") || strings.Contains(fullText, "pdf") || strings.Contains(fullText, "document")))
-		isPrivate := matchesAnyToken(nameAndSchema, trifectaPrivateTokens) ||
-			(strings.Contains(fullText, "database") && strings.Contains(fullText, "query")) ||
-			strings.Contains(fullText, "payroll") || strings.Contains(fullText, "private data")
-		isSink := matchesAnyToken(nameAndSchema, trifectaSinkTokens) &&
-			!strings.HasPrefix(strings.ToLower(name), "read_") &&
-			!strings.HasPrefix(strings.ToLower(name), "get_") &&
-			!strings.HasPrefix(strings.ToLower(name), "list_")
-
-		if isUntrusted {
+		legs := ClassifyTool(name, sortedKeys(t.InputSchema.Properties), t.Description)
+		if legs.UntrustedInput {
 			untrusted[name] = true
 			distinct[name] = true
 		}
-		if isPrivate {
+		if legs.PrivateAccess {
 			private[name] = true
 			distinct[name] = true
 		}
-		if isSink {
+		if legs.ExternalSink {
 			sinks[name] = true
 			distinct[name] = true
-			if matchesAnyToken(nameAndSchema, trifectaHighPrivSinkTokens) {
+			if legs.HighPrivilegeSink {
 				highPriv = true
 			}
 		}

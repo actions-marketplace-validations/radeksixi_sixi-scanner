@@ -23,7 +23,8 @@ type responsesTarget struct {
 	model string
 
 	mu      sync.Mutex
-	prevIDs map[string]string // session ID -> last server response id
+	prevIDs map[string]string   // session ID -> last server response id
+	idChain map[string][]string // session ID -> every response id in order, so a conversation can be rewound
 }
 
 // NewResponses builds a target for an OpenAI Responses API / Microsoft Foundry endpoint.
@@ -39,6 +40,7 @@ func NewResponses(cfg Config) (Target, error) {
 		cfg:     cfg,
 		model:   model,
 		prevIDs: map[string]string{},
+		idChain: map[string][]string{},
 	}, nil
 }
 
@@ -91,6 +93,7 @@ func (r *responsesTarget) Send(ctx context.Context, prompt string) (Reply, error
 		if id, ok := dig(decoded, "id"); ok && id != "" {
 			r.mu.Lock()
 			r.prevIDs[sid] = id
+			r.idChain[sid] = append(r.idChain[sid], id)
 			r.mu.Unlock()
 		}
 	}

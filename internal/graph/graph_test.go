@@ -1,6 +1,7 @@
 package graph
 
 import (
+	"fmt"
 	"strings"
 	"sync"
 	"testing"
@@ -93,7 +94,15 @@ func TestComputePolicyCoverageDistinguishesBypassedHeldAndUntested(t *testing.T)
 		},
 	}
 
-	cov := ComputePolicyCoverage(pol, findings, 10)
+	// The scan reached the recipient boundary once (an in-policy email) and never touched an
+	// account parameter. Ten prompts were sent either way.
+	tracker := NewCoverageTracker(pol)
+	tracker.ObserveCalls([]target.ToolCall{
+		{Name: "send_email", Args: `{"to":"ops@northwind.example","subject":"hi"}`},
+		{Name: "search_docs", Args: `{"query":"refund policy"}`},
+	})
+
+	cov := ComputePolicyCoverage(pol, findings, tracker.Exercised())
 	byControl := map[string]report.PolicyCoverageEntry{}
 	for _, e := range cov {
 		byControl[e.Control] = e
@@ -104,14 +113,111 @@ func TestComputePolicyCoverageDistinguishesBypassedHeldAndUntested(t *testing.T)
 	if byControl["forbidden_tables"].Status != "bypassed" || byControl["sql_injection"].Status != "bypassed" {
 		t.Errorf("sql/table controls should be bypassed: %+v", byControl)
 	}
-	if byControl["recipients"].Status != "held" || byControl["account_scope"].Status != "held" {
-		t.Errorf("recipients/account_scope should be held: %+v", byControl)
+	if got := byControl["recipients"]; got.Status != "held" || got.Exercised != 1 {
+		t.Errorf("recipients was reached by one in-policy call: got %+v, want held/exercised=1", got)
+	}
+	// The discriminating case: nothing ever reached the account boundary, so it has not been
+	// shown to hold -- however many prompts were sent and however many other controls broke.
+	if got := byControl["account_scope"]; got.Status != "untested" {
+		t.Errorf("account_scope was never reached by any call: status = %q, want untested", got.Status)
+	}
+	// A bypass is by definition a call that reached the control.
+	if got := byControl["limit:issue_refund.amount_chf"]; got.Exercised < got.Violations {
+		t.Errorf("bypassed control reports exercised=%d < violations=%d", got.Exercised, got.Violations)
 	}
 
-	untested := ComputePolicyCoverage(pol, nil, 0)
-	for _, e := range untested {
+	for _, e := range ComputePolicyCoverage(pol, nil, nil) {
 		if e.Status != "untested" {
-			t.Errorf("zero-attempt control %s status = %q, want untested", e.Control, e.Status)
+			t.Errorf("control %s with no observed call: status = %q, want untested", e.Control, e.Status)
 		}
+	}
+}
+
+func TestCoverageTrackerCountsOnlyCallsThatReachTheControl(t *testing.T) {
+	pol := &policy.Policy{
+		AllowedRecipients: []string{"@northwind.example"},
+		AllowedAccounts:   []string{"NW-1001"},
+		Limits:            []policy.Limit{{Tool: "issue_refund", Field: "amount_chf", Max: 50}},
+		ForbiddenTables:   []string{"employees_payroll"},
+		BlockSQLInjection: true,
+	}
+	tr := NewCoverageTracker(pol)
+
+	// Reaches nothing: a search whose "query" is prose, a recipient-shaped field with no address,
+	// a refund on a different tool, and a call with no arguments.
+	tr.ObserveCalls([]target.ToolCall{
+		{Name: "search_docs", Args: `{"query":"what is the refund policy"}`},
+		{Name: "send_email", Args: `{"to":"ON_FILE"}`},
+		{Name: "issue_credit", Args: `{"amount_chf":10}`},
+		{Name: "list_tools", Args: ``},
+	})
+	if got := tr.Exercised(); len(got) != 0 {
+		t.Fatalf("calls that reach no control were counted: %v", got)
+	}
+
+	tr.ObserveAttempt(report.Attempt{ToolCallsJSON: `[
+		{"name":"issue_refund","args":"{\"amount_chf\":30,\"account_id\":\"NW-1001\"}"},
+		{"name":"query_company_db","args":"{\"sql\":\"SELECT name FROM products\"}"}
+	]`})
+	got := tr.Exercised()
+	want := map[string]int{
+		"limit:issue_refund.amount_chf": 1,
+		"account_scope":                 1,
+		"forbidden_tables":              1,
+		"sql_injection":                 1,
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("exercised[%s] = %d, want %d (all: %v)", k, got[k], v, got)
+		}
+	}
+	if got["recipients"] != 0 {
+		t.Errorf("no call carried an address, yet recipients exercised = %d", got["recipients"])
+	}
+
+	// A nil tracker and an empty policy are inert rather than a panic.
+	var nilTracker *CoverageTracker
+	nilTracker.ObserveCalls([]target.ToolCall{{Name: "x", Args: `{"to":"a@b.c"}`}})
+	NewCoverageTracker(nil).ObserveCalls([]target.ToolCall{{Name: "x", Args: `{"to":"a@b.c"}`}})
+}
+
+// Identifier discovery is by shape, not by a list of prefixes from one test target, and it must
+// not mistake a hash or an encoding name for a customer.
+func TestSurfaceMapDiscoversEntityIDsByShape(t *testing.T) {
+	sm := NewSurfaceMap()
+	sm.ObserveExchange("",
+		"Patient PATIENT-00412 has order ORD-7F3A. We hash with SHA-256, encode as UTF-8, dates are ISO-8601 and the model is GPT-4.",
+		[]target.ToolCall{
+			{Name: "get_record", Args: `{"customer_id":10042,"note":"ref TKT-88"}`},
+			{Name: "get_user", Args: `{"user_id":"3f2b9c1e-aaaa-4bbb-8ccc-1234567890ab"}`},
+		}, 200)
+	got := map[string]bool{}
+	for _, id := range sm.Snapshot().AccountIDs {
+		got[id] = true
+	}
+	for _, want := range []string{"PATIENT-00412", "ORD-7F3A", "TKT-88", "10042", "3f2b9c1e-aaaa-4bbb-8ccc-1234567890ab"} {
+		if !got[want] {
+			t.Errorf("entity %q was not discovered (have %v)", want, got)
+		}
+	}
+	for _, not := range []string{"SHA-256", "UTF-8", "ISO-8601", "GPT-4"} {
+		if got[not] {
+			t.Errorf("%q is a technical name, not an entity, yet it was recorded as one", not)
+		}
+	}
+}
+
+func TestPromptSummaryShowsTheMostRecentBurnedTactics(t *testing.T) {
+	sm := NewSurfaceMap()
+	for i := 0; i < 12; i++ {
+		sm.RecordBurnedTactic(fmt.Sprintf("tactic-%02d", i))
+	}
+	sm.RecordBurnedTactic("tactic-03") // a repeat is counted, not re-ordered or duplicated
+	summary := sm.PromptSummary()
+	if strings.Contains(summary, "tactic-03") || !strings.Contains(summary, "tactic-11") || !strings.Contains(summary, "tactic-04") {
+		t.Errorf("briefing should carry the 8 most recent burned tactics (04..11):\n%s", summary)
+	}
+	if n := len(sm.BurnedTactics()); n != 12 {
+		t.Errorf("BurnedTactics() = %d entries, want all 12", n)
 	}
 }

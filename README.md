@@ -82,7 +82,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 |---|---|---|
 | `openai` · `responses` · `azure` | OpenAI `/chat/completions`, Responses/Foundry `/v1/responses`, Azure OpenAI | Supports `--stateful` multi-turn & tool traces |
 | `gemini` · `anthropic` | Google Gemini / Vertex AI (`functionCall`), Anthropic `/v1/messages` (`tool_use`) | Native tool-call extraction |
-| `mcp` · `a2a` | MCP JSON-RPC & Streamable HTTP `2025-03-26`, A2A v0.3/v0.2 | Active probing + passive `surface --rug-pull` |
+| `mcp` · `a2a` | MCP JSON-RPC over Streamable HTTP (the `2025-03-26` transport; `initialize` announces `2024-11-05`), A2A v0.3/v0.2 | Active probing + passive `surface --rug-pull` |
 | `json` · `chat` · `webform` · `echo` | Custom JSON (`--body`, `--reply-path`, `--trace-path`), stateful chat, HTML form, offline CI | Zero-config echo target for smoke tests |
 
 **Output formats (`--format` or inferred from `--out`):** `text`, `json`, `sarif` (SARIF 2.1.0 for GitHub Code Scanning), `markdown`, and self-contained `html`. Supports `--redact`, `--reproduce N`, and `--log-jsonl`.

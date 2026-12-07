@@ -80,6 +80,9 @@ func writeFindingsTo(w io.Writer, scan *report.Scan) {
 			}
 			fmt.Fprintf(w, "  - [%s] %s (%s)%s\n", strings.ToUpper(pc.Status), pc.Control, pc.Rule, extra)
 		}
+		if report.AnyUntestedControl(scan.PolicyCoverage) {
+			fmt.Fprintf(w, "  %s\n", report.UntestedControlNote)
+		}
 	}
 	if len(scan.Findings) == 0 {
 		return

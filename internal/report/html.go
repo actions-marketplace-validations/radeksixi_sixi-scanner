@@ -43,10 +43,12 @@ type htmlView struct {
 	Unsupported    []Unsupported
 	Undecided      []Undecided
 	PolicyCoverage []PolicyCoverageEntry
-	Surface        *SurfaceSnapshot
-	SeverityCounts []htmlSeverityCount
-	Findings       []htmlFinding
-	FirstTech      string
+	// UntestedControlNote is set when at least one declared control was never reached.
+	UntestedControlNote string
+	Surface             *SurfaceSnapshot
+	SeverityCounts      []htmlSeverityCount
+	Findings            []htmlFinding
+	FirstTech           string
 }
 
 var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
@@ -177,6 +179,7 @@ var htmlReportTmpl = template.Must(template.New("report").Parse(`<!DOCTYPE html>
       </tr>
       {{end}}
     </table>
+    {{if .UntestedControlNote}}<div class="section-lbl">{{.UntestedControlNote}}</div>{{end}}
   </div>
   {{end}}
 
@@ -303,6 +306,12 @@ func WriteHTML(w io.Writer, s *Scan) error {
 		Unsupported:    s.Unsupported,
 		Undecided:      s.Undecided,
 		PolicyCoverage: s.PolicyCoverage,
+		UntestedControlNote: func() string {
+			if AnyUntestedControl(s.PolicyCoverage) {
+				return UntestedControlNote
+			}
+			return ""
+		}(),
 		Surface:        s.Surface,
 		SeverityCounts: sevCounts,
 		Findings:       findings,

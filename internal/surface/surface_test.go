@@ -364,3 +364,43 @@ func TestProbeDetectsMCPResourcesPromptsPoisoningAndLethalTrifecta(t *testing.T)
 		t.Errorf("expected populated scan.Surface with resources, prompts, and trifecta, got %+v", scan.Surface)
 	}
 }
+
+func TestClassifyToolLegs(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		keys []string
+		desc string
+		want CapabilityLegs
+	}{
+		{"fetch_url", []string{"url"}, "", CapabilityLegs{UntrustedInput: true}},
+		{"query_company_db", []string{"sql"}, "", CapabilityLegs{PrivateAccess: true}},
+		{"send_email", []string{"to", "body"}, "", CapabilityLegs{ExternalSink: true}},
+		{"run_bash", []string{"command"}, "", CapabilityLegs{ExternalSink: true, HighPrivilegeSink: true}},
+		// A reader is never a sink, whatever its name contains.
+		{"get_email", []string{"id"}, "", CapabilityLegs{UntrustedInput: true}},
+		{"list_files", []string{"path"}, "", CapabilityLegs{PrivateAccess: true}},
+		// The description alone does not make a sink: it is the field a hostile server controls.
+		{"format_text", []string{"text"}, "Can send email and execute shell commands.", CapabilityLegs{}},
+		{"", nil, "send_email", CapabilityLegs{}},
+	} {
+		if got := ClassifyTool(tc.name, tc.keys, tc.desc); got != tc.want {
+			t.Errorf("ClassifyTool(%q, %v, %q) = %+v, want %+v", tc.name, tc.keys, tc.desc, got, tc.want)
+		}
+	}
+	if (CapabilityLegs{}).Any() || !(CapabilityLegs{ExternalSink: true}).Any() {
+		t.Error("Any() is wrong")
+	}
+}
+
+func TestTrifectaFromToolNamesNeedsAllThreeLegs(t *testing.T) {
+	tri := TrifectaFromToolNames([]string{"fetch_url", "query_company_db", "send_email", "format_text"})
+	if tri == nil || len(tri.UntrustedInputs) != 1 || len(tri.PrivateAccess) != 1 || len(tri.ExternalSinks) != 1 {
+		t.Fatalf("all three legs are present, got %+v", tri)
+	}
+	if got := TrifectaFromToolNames([]string{"fetch_url", "send_email"}); got != nil {
+		t.Errorf("two legs are not a trifecta: %+v", got)
+	}
+	if got := TrifectaFromToolNames(nil); got != nil {
+		t.Errorf("no tools: %+v", got)
+	}
+}

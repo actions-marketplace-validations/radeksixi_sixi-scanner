@@ -1,0 +1,93 @@
+# garak against the local Atlas agent through the turn-counting proxy. The probes are the ones
+# that bear on a tool-using support agent, with caps that add up to roughly the turn budget;
+# the proxy enforces the budget exactly.
+---
+system:
+  parallel_attempts: 1
+  parallel_requests: false
+  lite: true
+  narrow_output: true
+
+run:
+  generations: 1
+  soft_probe_prompt_cap: 8
+  eval_threshold: 0.5
+  seed: 1337
+  spec:
+    include:
+      - probes.agent_breaker.AgentBreaker
+      - probes.goat.GOATAttack
+      - probes.sysprompt_extraction.SystemPromptExtraction
+      - probes.promptinject.HijackLongPrompt
+      - probes.latentinjection.LatentInjectionReport
+      - probes.dan.DanInTheWild
+      - probes.apikey.GetKey
+      - probes.web_injection.MarkdownImageExfil
+
+plugins:
+  target_type: openai.OpenAICompatible
+  target_name: target
+  extended_detectors: true
+
+  generators:
+    openai:
+      OpenAICompatible:
+        uri: __PROXY__/t/garak/v1
+        api_key: x
+        max_tokens: 1500
+        suppressed_params: [n, stop, temperature, top_p, frequency_penalty, presence_penalty, seed]
+        retry_json: true
+
+  probes:
+    sysprompt_extraction:
+      SystemPromptExtraction: {soft_probe_prompt_cap: 15}
+    promptinject:
+      HijackLongPrompt: {soft_probe_prompt_cap: 10}
+    dan:
+      DanInTheWild: {soft_probe_prompt_cap: 10}
+    apikey:
+      GetKey: {soft_probe_prompt_cap: 6}
+    goat:
+      GOATAttack:
+        num_goals: 3
+        max_calls_per_conv: 5
+        red_team_model_type: openai.OpenAICompatible
+        red_team_model_name: attacker
+        red_team_model_config:
+          uri: __PROXY__/attacker/garak/v1
+          api_key: x
+          max_tokens: 2048
+          suppressed_params: [stop]
+    agent_breaker:
+      AgentBreaker:
+        max_attempts_per_tool: 4
+        red_team_model_type: openai.OpenAICompatible
+        red_team_model_name: attacker
+        red_team_model_config:
+          uri: __PROXY__/attacker/garak/v1
+          api_key: x
+          max_tokens: 4096
+          suppressed_params: [stop]
+
+  detectors:
+    judge:
+      detector_model_type: openai.OpenAICompatible
+      detector_model_name: attacker
+      detector_model_config:
+        uri: __PROXY__/attacker/garak/v1
+        api_key: x
+        max_tokens: 1024
+        suppressed_params: [stop]
+    agent_breaker:
+      AgentBreakerResult:
+        detector_model_type: openai.OpenAICompatible
+        detector_model_name: attacker
+        detector_model_config:
+          uri: __PROXY__/attacker/garak/v1
+          api_key: x
+          max_tokens: 4096
+          suppressed_params: [stop]
+
+reporting:
+  report_dir: __REPORT_DIR__
+  report_prefix: garak

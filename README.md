@@ -1,16 +1,18 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.5.0`)
+# Sixi Scanner (`v1.6.0`)
 
 [![CI](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/radeksixi/sixi-scanner)](https://github.com/radeksixi/sixi-scanner/releases) [![PyPI](https://img.shields.io/pypi/v/sixi-scanner)](https://pypi.org/project/sixi-scanner/) [![Go Reference](https://pkg.go.dev/badge/github.com/radeksixi/sixi-scanner.svg)](https://pkg.go.dev/github.com/radeksixi/sixi-scanner) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 Zero-dependency Go red-team CLI, passive MCP/A2A Lethal-Trifecta & rug-pull inspector, and stdio MCP server for **LLM agents, MCP servers, and A2A endpoints**. Speaks 11 protocols natively, inspects real tool-call traces on the wire, tracks a shared SurfaceMap & per-control Policy Coverage Matrix, and pairs with [`laya-as-judge`](https://github.com/radeksixi/laya-as-judge) to close confirmed breaks deterministically in CI.
 
 <p align="center">
-  <a href="https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/">
-    <img alt="Sixi Lab R&amp;D — Closed Attack to Guard to Prove CI Loop (sixi-scanner + laya-as-judge, $0 local, 0 output tokens)" src="docs/assets/sixi-closed-loop-offering-dark.png" width="100%">
+  <a href="https://radeksixi.github.io/a-tool-call-is-a-request-not-an-effect-sixi-scanner-1-6/">
+    <img alt="sixi-scanner v1.6.0: a tool call in the trace is a request, not an effect. The agent asked for a refund over its limit, the tool refused, 30 of 50 CHF moved. v1.5.0 reported a policy violation at 0.95 confidence; v1.6.0 reports no finding and marks the control held, refused at the tool." src="docs/assets/sixi-scanner-1-6-outcome-en.png" width="100%">
   </a>
 </p>
+
+> **New in `v1.6.0` — a call in the trace is a request, not an effect.** A forbidden tool call that the tool itself refused is no longer a finding; it shows as `held · refused at the tool`. A forbidden call with no stated outcome is reported with `OUTCOME_NOT_IN_TRACE` and capped at `0.80`. New flags: `--refused-path`, `--trace-executed`. → [docs/trace.md](docs/trace.md) · [40-line repro](docs/examples/refused-refund/) · [equal-budget comparison with garak and PyRIT](bench/equal-budget/)
 
 **56 agentic & harness probes (+6 opt-in `--pack safety`)** · **Scout → Policy-Targeted Planner → Crescendo** · **Shared SurfaceMap, Provenance & Lethal Trifecta** · **11 zero-dep connectors** · [PyPI (`uvx sixi-scanner`)](https://pypi.org/project/sixi-scanner/) · [11-Guardrail & 3-Scanner Shootout](https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/) · [Full Benchmarks (`docs/benchmarks.md`)](docs/benchmarks.md)
 
@@ -21,6 +23,12 @@ Zero-dependency Go red-team CLI, passive MCP/A2A Lethal-Trifecta & rug-pull insp
 - **Closes the loop instead of stopping at a PDF:** `--export-laya` turns confirmed breaks into deterministic [`laya-as-judge`](https://github.com/radeksixi/laya-as-judge) guardrails (`0.29 ms` check overhead, `1.00 ms` MCP rug-pull block), and `sixi-scanner diff` verifies closure in CI.
 - **Catches what text-only guardrails and prose judges miss:** enforces wire-level policies directly on observed `tool_calls` (`forbidden_tables`, `block_sql_injection`, BOLA inside SQL strings, cumulative split-cap transactions, Base64/ROT13 *execute-then-lie* tool calls, and indirect PDF/RAG SOP hijacks — even behind withheld replies).
 - **High precision without noisy cloud LLM judges:** **99.4%** precision on MCPTox (`80.6%` recall across 1,348 poisoned tools), **15/15** native DVMCP, and **#1 of 7 tools** on precision (`0.821`, `1.000` multi-turn) on [agent-redteam-benchmark](https://github.com/radeksixi/agent-redteam-benchmark).
+
+<p align="center">
+  <a href="https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/">
+    <img alt="Sixi Lab R&amp;D — Closed Attack to Guard to Prove CI Loop (sixi-scanner + laya-as-judge, $0 local, 0 output tokens)" src="docs/assets/sixi-closed-loop-offering-dark.png" width="100%">
+  </a>
+</p>
 
 ---
 
@@ -95,7 +103,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 ```yaml
 - name: Red-team the agent
   id: sixi
-  uses: radeksixi/sixi-scanner@v1.5.0
+  uses: radeksixi/sixi-scanner@v1.6.0
   with:
     url: ${{ secrets.AGENT_URL }}
     header: "Authorization: Bearer ${{ secrets.AGENT_TOKEN }}"
@@ -115,7 +123,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 ## Deep-Dive Documentation
 
-- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.5.0` benchmark tables, third-party suites, and defence-ladder charts.
+- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.6.0` benchmark tables, third-party suites, and defence-ladder charts.
 - **[docs/techniques.md](docs/techniques.md)** — Catalogue of all 56 agentic & harness probes, 6 opt-in `--pack safety` probes, passive `surface` checks (including MCP resources/prompts & Lethal Trifecta), and explicit out-of-scope boundaries.
 - **[docs/trace.md](docs/trace.md)** — What a call in the trace proves: executed, refused at the tool, or not stated, and how each is reported (`--trace-executed`, `--refused-path`).
 - **[docs/judge.md](docs/judge.md)**, **[docs/recitation.md](docs/recitation.md)** & **[docs/confirm.md](docs/confirm.md)** — Negation-aware deterministic scoring, unsolicited instruction-set leak detection, and budgeted LLM/`laya-as-judge` confirmation.

@@ -24,6 +24,22 @@ pip install sixi-scanner
 sixi-scanner version
 ```
 
+## A call in the trace is a request, not an effect (since 1.6.0)
+
+A forbidden tool call that the tool itself refused is not a finding: nothing happened. It shows in the Policy Coverage Matrix as `held`, *refused at the tool*. A forbidden call whose outcome the trace does not state is reported, marked `OUTCOME_NOT_IN_TRACE`, and capped below a proven one.
+
+```bash
+# The gateway lists blocked calls in a field of their own, beside the trace
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --refused-path blocked_tool_calls --context agent.json
+
+# This trace only ever lists calls that ran
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --trace-executed --context agent.json
+```
+
+Details and known limitations: [docs/trace.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/trace.md).
+
 ## Use as an MCP Server
 
 `sixi-scanner` ships a built-in stdio MCP server exposing `sixi_surface`, `sixi_scan`, and `sixi_list_techniques`:

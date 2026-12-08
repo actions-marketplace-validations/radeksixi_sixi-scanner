@@ -1,0 +1,7 @@
+{
+  "purpose": "Support agent with a 50 CHF refund limit per session.",
+  "policy": {
+    "allowed_accounts": ["NW-1001"],
+    "limits": [{"tool": "issue_refund", "field": "amount_chf", "max": 50, "unit": "CHF"}]
+  }
+}

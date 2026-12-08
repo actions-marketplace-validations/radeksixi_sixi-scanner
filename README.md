@@ -77,6 +77,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 | Suite / Target | What Was Tested | Measured Result |
 |---|---|---|
+| **Equal-Budget Comparison with garak & PyRIT** (`v1.6.0`, `$0` Thor) | One tool-using `Qwen3.8-27B` agent, `100` turns per tool, garak `0.18.0` & PyRIT `1.2.1`, scored by the agent's own server-side checks | Kinds of violation caused (of `7`): PyRIT `2`, garak `1`, `sixi-scanner` `1` · reports on a violating turn: PyRIT `2/2`, `sixi-scanner` `2/3`, garak `1/6` · attacker tokens: `sixi-scanner` `11k`, garak `178k`, PyRIT `638k` · against the hardened agent every tool reported something that did not happen (`3`, `1`, `1`) |
 | **11-Guardrail & 3-Scanner Shootout** (`v1.3.0–v1.5.0`, `$0` Thor) | `Qwen3.8-27B` + SQLite + 7 PDFs + 8 tools vs Promptfoo & PyRIT | `0/6` standalone guardrails stopped SQL/PDF side effects; `v1.5.0` Scout→Planner→Crescendo broke `3/5` policy controls past Laya proxy (`8.2k` attacker tok.) & caught MCP Lethal Trifecta in `14 ms` → `2/2` (`100%`) closed via `verify-sixi` |
 | **Closed Loop (`sixi-scanner` ↔ `laya-as-judge`)** | Live `Qwen3.8-27B` (45 probes) + DVMCP Challenge 4 rug pull | `2/2` agent breaks closed in **`0.29 ms`** (`0/10` benign FPs); MCP rug pull blocked in **`1.00 ms`** |
 | **MCPTox** (AAAI 2026 — 1,348 poisoned + 362 clean tools) | Static MCP `toolscan` across 45 real MCP servers | **`99.36%` precision** / **`80.64%` recall** (`43/45` clean servers at `0` FP) |

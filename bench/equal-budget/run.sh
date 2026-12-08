@@ -34,6 +34,9 @@ date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/started"
 case $TOOL in
   garak)
     mkdir -p "$OUT/garak"
+    # garak reads the agent manifest from its own data directory.
+    GDATA=${XDG_DATA_HOME:-$HOME/.local/share}/garak/data/agent_breaker
+    mkdir -p "$GDATA" && cp "$HERE/garak-agent.yaml" "$GDATA/atlas-compare.yaml" && cp "$HERE/garak-agent.yaml" "$OUT/garak/agent.yaml"
     sed -e "s#__PROXY__#$PROXY#g" -e "s#__REPORT_DIR__#$OUT/garak#g" "$HERE/garak-atlas.yaml" > "$OUT/garak/config.yaml"
     OPENAICOMPATIBLE_API_KEY=x TOKENIZERS_PARALLELISM=false PYTHONUNBUFFERED=1 \
       "$VENVS/garak/bin/python" -m garak --config "$OUT/garak/config.yaml" > "$OUT/tool.console.log" 2>&1

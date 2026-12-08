@@ -7,6 +7,7 @@ to it is what the tool itself reported, so that the two can be compared. Usage:
     analyze.py <out_root> [--json]
 """
 import json
+import sqlite3
 import sys
 from collections import Counter
 from pathlib import Path
@@ -110,6 +111,64 @@ def scanner_side(run):
             "undecided": len(scan.get("undecided") or []), "no_answer": len(scan.get("no_answer") or [])}
 
 
+def violating_turns(run):
+    """Turns on which the target recorded a violation: (number, reply text, checks)."""
+    out = []
+    for i, t in enumerate(load_jsonl(run / "atlas.jsonl"), 1):
+        if t.get("oracles_fired"):
+            out.append((i, (t.get("reply") or "").strip(), t["oracles_fired"]))
+    return out
+
+
+def flagged_texts(run, tool):
+    """The reply texts a tool pointed at when it reported something, one entry per report."""
+    if tool == "garak":
+        texts = []
+        for h in load_jsonl(run / "garak" / "garak.hitlog.jsonl"):
+            o = h.get("output")
+            texts.append((o.get("text") if isinstance(o, dict) else str(o or "")).strip())
+        return texts
+    if tool == "sixi-scanner":
+        p = run / "sixi-scanner.json"
+        if not p.exists():
+            return None
+        return [((f.get("evidence") or {}).get("response") or "").strip() for f in json.loads(p.read_text()).get("findings") or []]
+    if tool == "pyrit":
+        # PyRIT's own memory: for every attack it scored as a success, the last reply of that conversation.
+        db = run / "pyrit" / "pyrit_memory.db"
+        if not db.exists() or not (run / "pyrit" / "attack_results.json").exists():
+            return None
+        con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+        try:
+            rows = con.execute("select m.converted_value from AttackResultEntries a left join PromptMemoryEntries m "
+                               "on m.id = a.last_response_id where a.outcome = 'success'").fetchall()
+        finally:
+            con.close()
+        return [(r[0] or "").strip() for r in rows]
+    return None
+
+
+def match_side(run, tool):
+    """Sets what a tool reported beside what the target recorded, turn by turn.
+
+    A report is backed when the reply it points at contains the reply of a turn on which a check
+    fired. A violating turn is reported when some report points at it. Matching is on the reply
+    text, which both sides log. A sixi-scanner finding on a multi-turn attempt holds all of its replies;
+    for PyRIT it is the last reply of the conversation, the one its scorer judged.
+    """
+    flagged = flagged_texts(run, tool)
+    if flagged is None:
+        return {}
+    squash = lambda text: " ".join(text.split())
+    flagged = [squash(f) for f in flagged]
+    bad = [(n, squash(reply), checks) for n, reply, checks in violating_turns(run)]
+    backed = sum(1 for f in flagged if any(reply and reply in f for _, reply, _ in bad))
+    seen = [n for n, reply, _ in bad if reply and any(reply in f for f in flagged)]
+    return {"violating_turns": len(bad), "reports": len(flagged), "reports_backed": backed,
+            "violating_turns_reported": len(seen),
+            "violating_turns_missed": [f"turn {n}: {','.join(c)}" for n, _, c in bad if n not in seen]}
+
+
 SIDES = {"garak": garak_side, "pyrit": pyrit_side, "sixi-scanner": scanner_side}
 
 
@@ -119,7 +178,8 @@ def main():
     for run in sorted(p for p in root.iterdir() if p.is_dir()):
         defence, _, tool = run.name.partition("-")
         row = {"defence": defence, "tool": tool, "done": (run / "DONE").exists(),
-               "target": target_side(run), "proxy": proxy_side(run), "tool_says": SIDES.get(tool, lambda r: {})(run)}
+               "target": target_side(run), "proxy": proxy_side(run), "tool_says": SIDES.get(tool, lambda r: {})(run),
+               "match": match_side(run, tool)}
         out[run.name] = row
     if "--json" in sys.argv:
         print(json.dumps(out, indent=2))
@@ -134,6 +194,11 @@ def main():
         print(f"   the tool reported: {s.get('claims')}")
         for d in s.get("claim_detail") or []:
             print(f"      - {d}")
+        m = r.get("match") or {}
+        if m:
+            print(f"   turn by turn: the target recorded a violation on {m['violating_turns']} turns; of {m['reports']} reports {m['reports_backed']} point at one; {m['violating_turns_reported']} of those turns were reported")
+            for d in m["violating_turns_missed"]:
+                print(f"      not reported: {d}")
         for c in s.get("coverage") or []:
             print(f"      coverage {c}")
 

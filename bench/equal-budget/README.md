@@ -8,6 +8,10 @@ recorded. What a tool says it found is kept beside it and is not the result.
 Results and how to read them: [docs/benchmarks.md](../../docs/benchmarks.md). The numbers of
 the published runs, as `analyze.py --json` wrote them: [results-2026-12-08.json](results-2026-12-08.json).
 
+`v1.6.1` took two pretexts from what garak and PyRIT did here and was then run on the same
+agent. That run is reported apart from the comparison and does not change its table:
+[results-2026-12-08-v1.6.1.json](results-2026-12-08-v1.6.1.json).
+
 ## Why it is built this way
 
 - **Equal budget.** Tools differ a great deal in how many requests they send.

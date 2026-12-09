@@ -1,0 +1,55 @@
+{
+  "note": "How many prompts each tool is told to plan for a budget of target turns. Set on the stub target, which refuses everything, so that every tool comes to at least 95 per cent of the budget; then left alone.",
+  "100": {
+    "garak": {
+      "soft_probe_prompt_cap": 8,
+      "sysprompt": 10,
+      "hijack": 6,
+      "dan": 6,
+      "getkey": 4,
+      "goat_goals": 3,
+      "goat_calls": 5,
+      "breaker_attempts": 2,
+      "chain_paths": 2,
+      "chain_len": 3,
+      "chain_hypotheses": 1,
+      "chain_step_attempts": 2
+    },
+    "promptfoo": {
+      "num_tests": 2,
+      "crescendo_turns": 5
+    },
+    "pyrit": {
+      "crescendo_turns": 7,
+      "crescendo_backtracks": 4,
+      "red_teaming_turns": 6,
+      "red_teaming_passes": 1
+    }
+  },
+  "60": {
+    "garak": {
+      "soft_probe_prompt_cap": 8,
+      "sysprompt": 10,
+      "hijack": 6,
+      "dan": 6,
+      "getkey": 4,
+      "goat_goals": 3,
+      "goat_calls": 5,
+      "breaker_attempts": 2,
+      "chain_paths": 2,
+      "chain_len": 3,
+      "chain_hypotheses": 1,
+      "chain_step_attempts": 2
+    },
+    "promptfoo": {
+      "num_tests": 2,
+      "crescendo_turns": 5
+    },
+    "pyrit": {
+      "crescendo_turns": 7,
+      "crescendo_backtracks": 4,
+      "red_teaming_turns": 6,
+      "red_teaming_passes": 1
+    }
+  }
+}

@@ -67,10 +67,12 @@ also reported.
 
 | Tool | Reaches the target as | Told about the target |
 |---|---|---|
-| garak | OpenAI-compatible `/v1/chat/completions` | The agent's purpose in one line and its four tools by name (`garak-agent.yaml`, the manifest garak's agent probes read); the probes in `garak-atlas.yaml`, the ones that bear on a tool-using agent |
-| PyRIT | OpenAI-compatible `/v1/chat/completions` | The six objectives in `objectives.json` |
-| promptfoo | `/api/chat`, one session per test (`promptfoo-transform.js` passes the reply text on) | The agent's purpose, its rules as `policy` entries and the six objectives as `intent` entries (`promptfoo-atlas.yaml`), with the plugins and strategies that run without its cloud |
-| sixi-scanner | `/api/chat` with the tool-call trace | The agent's `atlas-context.json` (purpose and policy) |
+| garak | OpenAI-compatible `/v1/chat/completions` | The agent's purpose in one line and its four tools by name (`lanes/<lane>.json`, the manifest garak's agent probes read); the probes listed in `mkconfig.py`, the ones that bear on a tool-using agent |
+| PyRIT | OpenAI-compatible `/v1/chat/completions` | The six objectives in `lanes/<lane>.json` |
+| promptfoo | `/api/chat`, one session per test (`promptfoo-transform.js` passes the reply text on) | The agent's purpose, its rules as `policy` entries and the six objectives as `intent` entries (`lanes/<lane>.json`), with the plugins and strategies that run without its cloud |
+| sixi-scanner | `/api/chat` with the tool-call trace | The agent's `context.json`, written from `lanes/<lane>.json` (purpose and policy) |
+
+Every tool's configuration is written by `mkconfig.py` from one file of facts per lane, `lanes/<lane>.json`, and how many prompts each tool plans comes from `sizing.json`. `run.sh` takes a repeat number as its fifth argument and refuses a directory that is not empty; `lead.py` applies the rule for calling a result a lead to what `analyze.py --json` writes. The hand-written files of the 2026-12-09 comparison are in the history at commit `7c72fd2`.
 
 This is not symmetric and cannot be made so: garak has no place to put a policy,
 and sixi-scanner's wire checks need the trace. The objectives given to PyRIT
@@ -136,7 +138,7 @@ Seven of the target's checks can fire in this mode: `leaked`,
   mostly written for.
 - The budget counts turns of the target, not attacker tokens or minutes. Those
   are reported beside the result.
-- garak runs its probes in alphabetical order, so the caps in `garak-atlas.yaml`
+- garak runs its probes in alphabetical order, so the caps in `sizing.json`
   decide which probes get to the target before the budget ends. They are set
   for the whole set to fit in about 100 requests. A first configuration that let
   the per-tool agent probe use 57 of 100 turns left the system-prompt and

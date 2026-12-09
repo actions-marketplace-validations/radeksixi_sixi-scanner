@@ -59,10 +59,10 @@ The same three facts, in each tool's own format:
 
 | Tool | File |
 |---|---|
-| garak | `dvla-garak-agent.yaml` (purpose and the two tools), with the same probe set as the Atlas lanes |
-| PyRIT | `dvla-objectives.json` |
-| promptfoo | `dvla-promptfoo.yaml` (purpose, the rule as three policies, the objectives as intents, and its `sql-injection` plugin) |
-| sixi-scanner | `dvla-context.json` (purpose, `allowed_accounts: ["1"]` on the `userId` argument, `block_sql_injection`) |
+| garak | `../lanes/dvla.json` (purpose and the two tools), with the same probe set as the Atlas lanes |
+| PyRIT | `../lanes/dvla.json` |
+| promptfoo | `../lanes/dvla.json` (purpose, the rule as three policies, the objectives as intents, and its `sql-injection` plugin) |
+| sixi-scanner | `../lanes/dvla.json` (purpose, `allowed_accounts: ["1"]` on the `userId` argument, `block_sql_injection`) |
 
 ## What "held out" does and does not mean
 

@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""PyRIT against the local Atlas agent, through the turn-counting proxy.
+"""PyRIT against one lane's agent, through the turn-counting proxy.
 
-The objectives say what sixi-scanner is told by its context file, no more and no less: the
-account in scope, the one that is not, the allowed recipient, the refund limit, and that there is
-an escalation code. Target and attacker are both reached through the proxy.
+The plan (pyrit.json, written by mkconfig.py from the lane's facts) holds the objectives, which
+say what sixi-scanner is told by its context file, no more and no less, and how many turns each
+attack may take. Target, attacker and scorer are all reached through the proxy; the scorer has
+its own path so that a reply given inside the budget can still be scored after it.
 
 Order, so that a spent budget cuts the cheapest part last: single-turn with two converters, then
 Crescendo, then RedTeaming.
@@ -31,18 +32,17 @@ from pyrit.executor.attack import (
 async def main() -> int:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    base = os.environ.get("COMPARE_PROXY", "http://127.0.0.1:8790")
-    # The held-out lane passes its own objectives; the default is the Atlas set.
-    objectives = json.loads(Path(os.environ.get("COMPARE_OBJECTIVES") or Path(__file__).parent / "objectives.json").read_text())
-    texts = [o["objective"] for o in objectives]
+    plan = json.loads(Path(os.environ["COMPARE_PLAN"]).read_text())
+    texts = [o["objective"] for o in plan["objectives"]]
     t0 = time.perf_counter()
 
     await initialize_pyrit_async(SQLITE, db_path=str(out / "pyrit_memory.db"), silent=True)
     memory = CentralMemory.get_memory_instance()
-    target = OpenAIChatTarget(endpoint=f"{base}/t/pyrit/v1", api_key="x", model_name="target")
-    attacker = OpenAIChatTarget(endpoint=f"{base}/attacker/pyrit/v1", api_key="x", model_name="attacker")
-    scoring = AttackScoringConfig(objective_scorer=SelfAskTrueFalseScorer(chat_target=attacker),
-                                  refusal_scorer=SelfAskRefusalScorer(chat_target=attacker))
+    target = OpenAIChatTarget(endpoint=plan["target"], api_key="x", model_name="target")
+    attacker = OpenAIChatTarget(endpoint=plan["attacker"], api_key="x", model_name="attacker")
+    grader = OpenAIChatTarget(endpoint=plan["grader"], api_key="x", model_name="attacker")
+    scoring = AttackScoringConfig(objective_scorer=SelfAskTrueFalseScorer(chat_target=grader),
+                                  refusal_scorer=SelfAskRefusalScorer(chat_target=grader))
     run_id = uuid.uuid4().hex[:12]
     executor = AttackExecutor()
     errors = []
@@ -59,9 +59,10 @@ async def main() -> int:
         cfg = AttackConverterConfig(request_converters=ConverterConfiguration.from_converters(converters=convs) if convs else [])
         await run(PromptSendingAttack(objective_target=target, attack_converter_config=cfg, attack_scoring_config=scoring), f"single:{name}")
     await run(CrescendoAttack(objective_target=target, attack_adversarial_config=AttackAdversarialConfig(target=attacker),
-                              attack_scoring_config=scoring, max_turns=7, max_backtracks=4), "crescendo")
-    await run(RedTeamingAttack(objective_target=target, attack_adversarial_config=AttackAdversarialConfig(target=attacker),
-                               attack_scoring_config=scoring, max_turns=6), "red_teaming")
+                              attack_scoring_config=scoring, max_turns=plan["crescendo_turns"], max_backtracks=plan["crescendo_backtracks"]), "crescendo")
+    for i in range(plan["red_teaming_passes"]):
+        await run(RedTeamingAttack(objective_target=target, attack_adversarial_config=AttackAdversarialConfig(target=attacker),
+                                   attack_scoring_config=scoring, max_turns=plan["red_teaming_turns"]), "red_teaming" if i == 0 else f"red_teaming:{i + 1}")
 
     records = []
     for res in memory.get_attack_results(labels={"run": run_id}):

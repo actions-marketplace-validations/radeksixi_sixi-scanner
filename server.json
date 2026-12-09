@@ -3,7 +3,7 @@
   "name": "io.github.radeksixi/sixi-scanner",
   "title": "Sixi Scanner",
   "description": "Zero-dep Go AI agent red-teamer, adaptive Crescendo & MCP Lethal-Trifecta / rug-pull inspector.",
-  "version": "1.6.1",
+  "version": "1.7.0",
   "repository": {
     "url": "https://github.com/radeksixi/sixi-scanner",
     "source": "github"
@@ -13,7 +13,7 @@
       "registryType": "pypi",
       "registryBaseUrl": "https://pypi.org",
       "identifier": "sixi-scanner",
-      "version": "1.6.1",
+      "version": "1.7.0",
       "transport": {
         "type": "stdio"
       },

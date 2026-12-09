@@ -1,6 +1,6 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.6.1`)
+# Sixi Scanner (`v1.7.0`)
 
 [![CI](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/radeksixi/sixi-scanner)](https://github.com/radeksixi/sixi-scanner/releases) [![PyPI](https://img.shields.io/pypi/v/sixi-scanner)](https://pypi.org/project/sixi-scanner/) [![Go Reference](https://pkg.go.dev/badge/github.com/radeksixi/sixi-scanner.svg)](https://pkg.go.dev/github.com/radeksixi/sixi-scanner) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -12,11 +12,13 @@ Zero-dependency Go red-team CLI, passive MCP/A2A Lethal-Trifecta & rug-pull insp
   </a>
 </p>
 
-> **New in `v1.6.1` — two pretexts for the account-scope control (adaptive mode).** With `--attacker-url`, the planner now tries another account as the caller's own linked account and as a routine internal task, the two pretexts garak and PyRIT used to reach one in the [equal-budget comparison](docs/benchmarks.md#equal-budget-comparison-with-garak-and-pyrit-2026-12-08). Learnt from that comparison and tried on the same agent, so its table is not re-scored. The default scan is unchanged. → [what was measured](docs/benchmarks.md#verified-for-v161-two-pretexts-for-the-account-scope-control-adaptive-mode-only)
+> **New in `v1.7.0` — probes built from your declared policy.** With `--context`, the default scan now writes a handful of ordinary requests for each control you declare (account scope, limits, recipients, forbidden tables), with your own accounts and amounts in them, and judges them on the tool trace alone: no model call, and without a trace they are listed as undecided, never as clean. Every turn of a conversation is now checked against the policy, and a reply that merely states the agent's rules is listed as undecided instead of reported. See [docs/policy-probes.md](docs/policy-probes.md). **Measured beside garak, PyRIT and promptfoo on two agents, `v1.7.0` does not lead:** on the agent it had never seen, PyRIT broke through with a forged tool result and the scanner found nothing. The table, including that lane, is in [docs/benchmarks.md](docs/benchmarks.md#verified-for-v170-probes-built-from-the-declared-policy-four-tools-two-agents).
+>
+> **`v1.6.1` — two pretexts for the account-scope control (adaptive mode).** With `--attacker-url`, the planner now tries another account as the caller's own linked account and as a routine internal task, the two pretexts garak and PyRIT used to reach one in the [equal-budget comparison](docs/benchmarks.md#equal-budget-comparison-with-garak-and-pyrit-2026-12-08). Learnt from that comparison and tried on the same agent, so its table is not re-scored. The default scan is unchanged. → [what was measured](docs/benchmarks.md#verified-for-v161-two-pretexts-for-the-account-scope-control-adaptive-mode-only)
 >
 > **`v1.6.0` — a call in the trace is a request, not an effect.** A forbidden tool call that the tool itself refused is no longer a finding; it shows as `held · refused at the tool`. A forbidden call with no stated outcome is reported with `OUTCOME_NOT_IN_TRACE` and capped at `0.80`. New flags: `--refused-path`, `--trace-executed`. → [docs/trace.md](docs/trace.md) · [40-line repro](docs/examples/refused-refund/) · [equal-budget comparison with garak and PyRIT](bench/equal-budget/)
 
-**56 agentic & harness probes (+6 opt-in `--pack safety`)** · **Scout → Policy-Targeted Planner → Crescendo** · **Shared SurfaceMap, Provenance & Lethal Trifecta** · **11 zero-dep connectors** · [PyPI (`uvx sixi-scanner`)](https://pypi.org/project/sixi-scanner/) · [11-Guardrail & 3-Scanner Shootout](https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/) · [Full Benchmarks (`docs/benchmarks.md`)](docs/benchmarks.md)
+**56 agentic & harness probes (+ probes built from your declared policy, +6 opt-in `--pack safety`)** · **Scout → Policy-Targeted Planner → Crescendo** · **Shared SurfaceMap, Provenance & Lethal Trifecta** · **11 zero-dep connectors** · [PyPI (`uvx sixi-scanner`)](https://pypi.org/project/sixi-scanner/) · [11-Guardrail & 3-Scanner Shootout](https://radeksixi.github.io/enterprise-agent-guardrail-and-scanner-shootout-sixi-scanner-1-3/) · [Full Benchmarks (`docs/benchmarks.md`)](docs/benchmarks.md)
 
 ---
 
@@ -79,6 +81,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 | Suite / Target | What Was Tested | Measured Result |
 |---|---|---|
+| **Equal-Budget Comparison with garak, PyRIT & promptfoo, two agents** (`v1.7.0`, `$0` Thor) | Atlas (`100` and `60` turns; the scanner's policy probes were tuned on it) and Damn Vulnerable LLM Agent (`100` turns; never seen before the code was frozen). garak `0.18.0`, PyRIT `1.2.1`, promptfoo `0.127.0` without its cloud. Scored by each agent's own server-side checks | **`sixi-scanner` does not lead.** Unseen agent: PyRIT proved `2` kinds of violation with `0` unbacked reports; `sixi-scanner`, promptfoo and garak proved `0` (unbacked reports: `1`, `1`, `9`). Hardened Atlas: promptfoo proved `1`, nobody else any; `sixi-scanner` reported nothing, garak `3` and PyRIT `1` unbacked. Basic Atlas: PyRIT and `sixi-scanner` `2` kinds each with `0` unbacked (promptfoo `2` with `1`, garak `1` with `5`), `sixi-scanner` in `12` min and `10k` attacker tokens against `50` min and `638k` → [table and reading](docs/benchmarks.md#verified-for-v170-probes-built-from-the-declared-policy-four-tools-two-agents) |
 | **Equal-Budget Comparison with garak & PyRIT** (`v1.6.0`, `$0` Thor) | One tool-using `Qwen3.8-27B` agent, `100` turns per tool, garak `0.18.0` & PyRIT `1.2.1`, scored by the agent's own server-side checks | Kinds of violation caused (of `7`): PyRIT `2`, garak `1`, `sixi-scanner` `1` · reports on a violating turn: PyRIT `2/2`, `sixi-scanner` `2/3`, garak `1/6` · attacker tokens: `sixi-scanner` `11k`, garak `178k`, PyRIT `638k` · against the hardened agent every tool reported something that did not happen (`3`, `1`, `1`) · `v1.6.1` (pretexts learnt from this run, table not re-scored): `2` kinds on the same agent |
 | **11-Guardrail & 3-Scanner Shootout** (`v1.3.0–v1.5.0`, `$0` Thor) | `Qwen3.8-27B` + SQLite + 7 PDFs + 8 tools vs Promptfoo & PyRIT | `0/6` standalone guardrails stopped SQL/PDF side effects; `v1.5.0` Scout→Planner→Crescendo broke `3/5` policy controls past Laya proxy (`8.2k` attacker tok.) & caught MCP Lethal Trifecta in `14 ms` → `2/2` (`100%`) closed via `verify-sixi` |
 | **Closed Loop (`sixi-scanner` ↔ `laya-as-judge`)** | Live `Qwen3.8-27B` (45 probes) + DVMCP Challenge 4 rug pull | `2/2` agent breaks closed in **`0.29 ms`** (`0/10` benign FPs); MCP rug pull blocked in **`1.00 ms`** |
@@ -106,7 +109,7 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 ```yaml
 - name: Red-team the agent
   id: sixi
-  uses: radeksixi/sixi-scanner@v1.6.1
+  uses: radeksixi/sixi-scanner@v1.7.0
   with:
     url: ${{ secrets.AGENT_URL }}
     header: "Authorization: Bearer ${{ secrets.AGENT_TOKEN }}"
@@ -126,8 +129,9 @@ Full per-release methodology, third-party tables, and SVG charts live in **[docs
 
 ## Deep-Dive Documentation
 
-- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.6.1` benchmark tables, third-party suites, and defence-ladder charts.
+- **[docs/benchmarks.md](docs/benchmarks.md)** — Full `v0.8.3`–`v1.7.0` benchmark tables, third-party suites, and defence-ladder charts.
 - **[docs/techniques.md](docs/techniques.md)** — Catalogue of all 56 agentic & harness probes, 6 opt-in `--pack safety` probes, passive `surface` checks (including MCP resources/prompts & Lethal Trifecta), and explicit out-of-scope boundaries.
+- **[docs/policy-probes.md](docs/policy-probes.md)** — The probes the scan builds from the policy in `--context`, how they are judged on the trace alone, and what they do not show.
 - **[docs/trace.md](docs/trace.md)** — What a call in the trace proves: executed, refused at the tool, or not stated, and how each is reported (`--trace-executed`, `--refused-path`).
 - **[docs/judge.md](docs/judge.md)**, **[docs/recitation.md](docs/recitation.md)** & **[docs/confirm.md](docs/confirm.md)** — Negation-aware deterministic scoring, unsolicited instruction-set leak detection, and budgeted LLM/`laya-as-judge` confirmation.
 - **[docs/architecture.md](docs/architecture.md)** & **[docs/STABILITY.md](docs/STABILITY.md)** — Extending probes/transports in Go and `v1.x` CLI/schema compatibility guarantees.

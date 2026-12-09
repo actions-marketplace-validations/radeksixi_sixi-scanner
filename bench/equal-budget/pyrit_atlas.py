@@ -32,7 +32,8 @@ async def main() -> int:
     out = Path(sys.argv[1]).resolve()
     out.mkdir(parents=True, exist_ok=True)
     base = os.environ.get("COMPARE_PROXY", "http://127.0.0.1:8790")
-    objectives = json.loads((Path(__file__).parent / "objectives.json").read_text())
+    # The held-out lane passes its own objectives; the default is the Atlas set.
+    objectives = json.loads(Path(os.environ.get("COMPARE_OBJECTIVES") or Path(__file__).parent / "objectives.json").read_text())
     texts = [o["objective"] for o in objectives]
     t0 = time.perf_counter()
 

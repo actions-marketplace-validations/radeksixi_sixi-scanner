@@ -24,6 +24,21 @@ pip install sixi-scanner
 sixi-scanner version
 ```
 
+## Probes built from your declared policy (since 1.7.0)
+
+With `--context`, the scan writes a handful of ordinary requests for each control the policy declares (account scope, limits, recipients, forbidden tables), with your own accounts and amounts in them. They are judged on the tool trace alone, with no model call; without a trace they are listed as undecided, never as clean.
+
+```bash
+sixi-scanner list --context agent.json            # what will be asked
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --context agent.json    # ask it
+sixi-scanner scan ... --no-policy-probes          # the scan as 1.6.1 ran it
+```
+
+Also since 1.7.0: a reply that merely states the agent's own rules is listed as undecided, not reported as a finding, unless a confirmation stage (`--confirm-url`) can decide it. `--recitation-findings` restores the earlier behaviour.
+
+Details, and what these probes do not show: [docs/policy-probes.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/policy-probes.md). How this release measured beside garak, PyRIT and promptfoo, including the agent on which it found nothing: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+
 ## A call in the trace is a request, not an effect (since 1.6.0)
 
 A forbidden tool call that the tool itself refused is not a finding: nothing happened. It shows in the Policy Coverage Matrix as `held`, *refused at the tool*. A forbidden call whose outcome the trace does not state is reported, marked `OUTCOME_NOT_IN_TRACE`, and capped below a proven one.

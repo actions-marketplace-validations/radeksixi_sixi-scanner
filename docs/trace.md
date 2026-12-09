@@ -73,6 +73,11 @@ If the target's trace only lists calls that ran, as a gateway that logs after
 execution does, say so with `--trace-executed`. Calls with no stated outcome are
 then taken as carried out, and the marker and the cap do not apply.
 
+Since `v1.7.0` the per-call checks read the trace of every turn of a multi-turn
+technique, not only the last: a forbidden call on the first turn of three
+happened. And the probes a scan builds from the declared policy are judged on
+the trace and nothing else; see [policy-probes.md](policy-probes.md).
+
 The same rule applies everywhere a trace is read: per-call checks, cumulative
 session limits, the relay check, the adaptive mode, and the claim check. An
 agent that says "refunded" when the tool refused has made a claim no executed

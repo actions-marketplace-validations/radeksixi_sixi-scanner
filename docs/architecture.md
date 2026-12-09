@@ -11,7 +11,8 @@ cmd/sixi-scanner          flags, exit codes, scan / surface / diff / list CLI
 cmd/techdump              exports the technique set as data, and diffs it
    │
    ├── tech      a technique as data: Definition, Registry, Technique
-   │     └── tech/baseline   the 62 shipped techniques (56 in --pack agent, 6 in --pack safety)
+   │     ├── tech/baseline   the 62 shipped techniques (56 in --pack agent, 6 in --pack safety)
+   │     └── tech/policyprobe  probes built at scan time from the policy in --context, judged on the trace alone
    │
    ├── target    where prompts go: Target, retry, multi-shape traces, 11 transports
    │

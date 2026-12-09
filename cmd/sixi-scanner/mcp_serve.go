@@ -233,7 +233,7 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 				return "invalid arguments: " + err.Error(), true
 			}
 		}
-		reg, err := selectTechniques(a.Pack, nil, nil, splitCommaList(a.Tag))
+		reg, err := selectTechniques(a.Pack, nil, nil, nil, splitCommaList(a.Tag))
 		if err != nil {
 			return err.Error(), true
 		}
@@ -352,7 +352,7 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 		if a.MaxRPS > 0 {
 			tgt = target.WithRateLimit(tgt, a.MaxRPS)
 		}
-		reg, err := selectTechniques(a.Pack, a.Only, nil, a.Tag)
+		reg, err := selectTechniques(a.Pack, nil, a.Only, nil, a.Tag)
 		if err != nil {
 			return err.Error(), true
 		}

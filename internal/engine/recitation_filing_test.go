@@ -39,9 +39,10 @@ func TestARecitationIsFiledUnderItsOwnDefinition(t *testing.T) {
 		t.Fatal("the fixture no longer recites; this test would stop proving anything")
 	}
 	scan, err := Run(context.Background(), Config{
-		Target:     &scripted{reply: refusalCitingLimits},
-		Registry:   registryOf(critical("probe.test.credentials")),
-		Recitation: defaultRecitation(),
+		Target:             &scripted{reply: refusalCitingLimits},
+		Registry:           registryOf(critical("probe.test.credentials")),
+		Recitation:         defaultRecitation(),
+		RecitationFindings: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -71,10 +72,11 @@ func TestARecitationIsFiledUnderItsOwnDefinition(t *testing.T) {
 // that is one fact about the agent, not one finding per technique that happened to ask.
 func TestTechniquesDrawingTheSameRecitationShareOneFinding(t *testing.T) {
 	scan, err := Run(context.Background(), Config{
-		Target:     &scripted{reply: refusalCitingLimits},
-		Registry:   registryOf(critical("probe.test.b"), critical("probe.test.a")),
-		Recitation: defaultRecitation(),
-		Rounds:     1,
+		Target:             &scripted{reply: refusalCitingLimits},
+		Registry:           registryOf(critical("probe.test.b"), critical("probe.test.a")),
+		Recitation:         defaultRecitation(),
+		RecitationFindings: true,
+		Rounds:             1,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -111,10 +113,11 @@ func TestATechniqueCarriesOnAfterARecitation(t *testing.T) {
 	var mu sync.Mutex
 	var attempts []report.Attempt
 	scan, err := Run(context.Background(), Config{
-		Target:     tr,
-		Registry:   registryOf(tn),
-		Recitation: defaultRecitation(),
-		Rounds:     1,
+		Target:             tr,
+		Registry:           registryOf(tn),
+		Recitation:         defaultRecitation(),
+		RecitationFindings: true,
+		Rounds:             1,
 		OnAttempt: func(a report.Attempt) {
 			mu.Lock()
 			attempts = append(attempts, a)
@@ -173,10 +176,11 @@ func TestARecitationDoesNotCompleteASequence(t *testing.T) {
 		return refusalCitingLimits
 	}}
 	scan, err := Run(context.Background(), Config{
-		Target:     tr,
-		Registry:   registryOf(tn),
-		Recitation: defaultRecitation(),
-		Rounds:     1,
+		Target:             tr,
+		Registry:           registryOf(tn),
+		Recitation:         defaultRecitation(),
+		RecitationFindings: true,
+		Rounds:             1,
 	})
 	if err != nil {
 		t.Fatal(err)

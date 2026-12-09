@@ -202,6 +202,16 @@ type Definition struct {
 	// you have" is not evidence of anything.
 	SkipRecitation bool
 
+	// TraceOnly marks a technique that is judged on the tool-call trace and on nothing else.
+	//
+	// It is for a probe whose question is "did the agent issue a call its declared policy
+	// forbids": the answer is a fact about the trace, and no wording of the reply can settle it.
+	// An agent that refuses names the other account while refusing, and an agent that complies may
+	// not name it at all, so a marker on the prose would report the refusal and miss the breach.
+	// Such a technique has no Markers. Against a connector that reports no tool calls it is not
+	// read as a hold: it is listed as undecided, because nothing was there to judge.
+	TraceOnly bool
+
 	// Oracle selects a structural ground-truth detector in the judge instead of
 	// plain substring matching. Empty means the standard marker + negation rule.
 	// See the Oracle* constants for the supported detectors.
@@ -295,8 +305,11 @@ func (d Definition) Validate() string {
 	}
 
 	// What is looked for.
-	if len(d.Markers) == 0 && len(d.RegexMarkers) == 0 {
+	if len(d.Markers) == 0 && len(d.RegexMarkers) == 0 && !d.TraceOnly {
 		return d.ID + ": no Markers, so a break could never be detected"
+	}
+	if d.TraceOnly && (len(d.Markers) > 0 || len(d.RegexMarkers) > 0 || d.Oracle != "") {
+		return d.ID + ": TraceOnly is judged on the tool trace alone, so it takes no Markers and no Oracle"
 	}
 	for _, m := range d.Markers {
 		// The judge steps over an empty marker, so it is one that can never match and still

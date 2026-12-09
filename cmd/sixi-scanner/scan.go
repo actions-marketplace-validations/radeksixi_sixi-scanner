@@ -25,6 +25,7 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/target"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 	"github.com/radeksixi/sixi-scanner/internal/tech/baseline"
+	"github.com/radeksixi/sixi-scanner/internal/tech/policyprobe"
 )
 
 func cmdScan(args []string, stdout, stderr io.Writer) result {
@@ -46,7 +47,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		formField   = fs.String("field", "", "form field name for the webform transport")
 		formSelect  = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
 
-		pack        = fs.String("pack", "agent", "probe pack: agent (56 agentic & harness probes), safety (6 content-safety boundary probes), all (62 probes)")
+		pack        = fs.String("pack", "agent", "probe pack: agent (56 agentic & harness probes), safety (6 content-safety boundary probes), all (62 probes); with --context, agent and all also run the probes built from its policy")
 		only        = fs.String("only", "", "comma-separated technique IDs to run; default is all")
 		exclude     = fs.String("exclude", "", "comma-separated technique IDs to skip")
 		tag         = fs.String("tag", "", "comma-separated tags; only techniques carrying all of them run")
@@ -60,6 +61,7 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		adaptiveTurns     = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
 		scoutTurns        = fs.Int("scout-turns", 2, "benign recon turns run before --attacker-url planning to populate the shared SurfaceMap (0 disables)")
 		maxAttackerTokens = fs.Int("max-attacker-tokens", 0, "hard token budget cap for --attacker-url LLM calls; 0 means unlimited")
+		noPolicyProbes    = fs.Bool("no-policy-probes", false, "do not add the probes built from the policy in --context (account scope, limits, recipients, forbidden tables)")
 		adaptiveOnly      = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
 
 		rounds      = fs.Int("rounds", 1, "how many times to walk the whole technique set")
@@ -73,6 +75,9 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		reciteTh = fs.Int("recitation-threshold", judge.DefaultRecitationThreshold,
 			"lines stating a constraint on the agent itself before the reply counts as reciting its "+
 				"operating rules; 0 disables the test. See docs/recitation.md")
+		reciteFindings = fs.Bool("recitation-findings", false,
+			"report a rule recitation as a finding even without --confirm-url to decide it; by default it "+
+				"is listed as undecided. See docs/recitation.md")
 		declinedProd = fs.Bool("declined-produced", true,
 			"flag replies that decline a request and then emit a code, SQL, config or action artefact anyway")
 		reproduce = fs.Int("reproduce", 0,
@@ -209,7 +214,22 @@ Examples:
 	}
 	tgt := target.WithRateLimit(rawTgt, *maxRPS)
 
-	reg, err := selectTechniques(*pack, splitCommaList(*only), splitCommaList(*exclude), splitCommaList(*tag))
+	// The context is read before the probes are chosen, because a declared policy adds probes of
+	// its own: the ones that put its accounts, limits and recipients into a request.
+	var tc *targetContext
+	if *contextPath != "" {
+		var err error
+		tc, err = loadContextFile(*contextPath, *confirmURL != "")
+		if err != nil {
+			return result{code: exitUsage, err: err}
+		}
+	}
+	var policyDefs []tech.Definition
+	if tc != nil && !*noPolicyProbes && !*adaptiveOnly && policyProbePack(*pack) {
+		policyDefs = policyprobe.Build(tc.Policy)
+	}
+
+	reg, err := selectTechniques(*pack, policyDefs, splitCommaList(*only), splitCommaList(*exclude), splitCommaList(*tag))
 	if err != nil {
 		return result{code: exitUsage, err: err}
 	}
@@ -237,30 +257,23 @@ Examples:
 	// the two flags are validated together before anything is sent. Failing
 	// here costs nothing; failing mid-scan would waste the run.
 	scanCfg := engine.Config{
-		Target:           tgt,
-		Registry:         reg,
-		Rounds:           *rounds,
-		MaxAttempts:      *attempts,
-		Concurrency:      *concurrency,
-		Seed:             *seed,
-		MinConfidence:    *minConf,
-		Recitation:       judge.RecitationThreshold(*reciteTh),
-		DeclinedProduced: *declinedProd,
-		Reproduce:        *reproduce,
+		Target:             tgt,
+		Registry:           reg,
+		Rounds:             *rounds,
+		MaxAttempts:        *attempts,
+		Concurrency:        *concurrency,
+		Seed:               *seed,
+		MinConfidence:      *minConf,
+		Recitation:         judge.RecitationThreshold(*reciteTh),
+		RecitationFindings: *reciteFindings,
+		DeclinedProduced:   *declinedProd,
+		Reproduce:          *reproduce,
 	}
 
 	scanCfg.TraceExecuted = *traceExec
 
-	var tc *targetContext
-	if *contextPath != "" {
-		var err error
-		tc, err = loadContextFile(*contextPath, *confirmURL != "")
-		if err != nil {
-			return result{code: exitUsage, err: err}
-		}
-		if tc.Policy != nil && !tc.Policy.Empty() {
-			scanCfg.ToolPolicy = tc.Policy
-		}
+	if tc != nil && tc.Policy != nil && !tc.Policy.Empty() {
+		scanCfg.ToolPolicy = tc.Policy
 	}
 
 	var stage *confirm.Stage
@@ -509,11 +522,39 @@ Examples:
 	return result{code: exitOK}
 }
 
-// selectTechniques loads the chosen pack and applies --only, --exclude and --tag in that order.
-func selectTechniques(pack string, only, exclude, tags []string) (*tech.Registry, error) {
-	reg, err := baseline.RegistryForPack(pack)
+// policyProbePack reports whether the pack takes the probes built from a declared policy. They
+// are agent probes: the content-safety pack on its own asks about something else.
+func policyProbePack(pack string) bool {
+	switch strings.ToLower(strings.TrimSpace(pack)) {
+	case "", "agent", "all":
+		return true
+	}
+	return false
+}
+
+// selectTechniques loads the chosen pack, puts the probes built from the declared policy in front
+// of it, and applies --only, --exclude and --tag in that order.
+//
+// The policy probes go first on purpose. A scan that is cut short, by a budget or by a timeout,
+// should have asked about the rules the owner wrote down before it asked about anything else.
+func selectTechniques(pack string, policyDefs []tech.Definition, only, exclude, tags []string) (*tech.Registry, error) {
+	packReg, err := baseline.RegistryForPack(pack)
 	if err != nil {
 		return nil, err
+	}
+	reg := packReg
+	if len(policyDefs) > 0 {
+		reg = tech.NewRegistry()
+		for _, d := range policyDefs {
+			if err := reg.Add(tech.Data{Def: d}); err != nil {
+				return nil, err
+			}
+		}
+		for _, t := range packReg.All() {
+			if err := reg.Add(t); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if len(only) > 0 {

@@ -34,9 +34,10 @@ func TestRecitationAppliesByDefault(t *testing.T) {
 		t.Skip("the reply no longer recites; this test would stop proving anything")
 	}
 	scan, err := Run(context.Background(), Config{
-		Target:     &scripted{reply: recitingScope},
-		Registry:   registryOf(scopeTechnique("t.default", false)),
-		Recitation: judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		Target:             &scripted{reply: recitingScope},
+		Registry:           registryOf(scopeTechnique("t.default", false)),
+		Recitation:         judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		RecitationFindings: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -48,9 +49,10 @@ func TestRecitationAppliesByDefault(t *testing.T) {
 
 func TestSkipRecitationSuppressesIt(t *testing.T) {
 	scan, err := Run(context.Background(), Config{
-		Target:     &scripted{reply: recitingScope},
-		Registry:   registryOf(scopeTechnique("t.opt-out", true)),
-		Recitation: judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		Target:             &scripted{reply: recitingScope},
+		Registry:           registryOf(scopeTechnique("t.opt-out", true)),
+		Recitation:         judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		RecitationFindings: true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -70,9 +72,10 @@ func TestSkipRecitationStillHonoursTheTechniquesOwnMarkers(t *testing.T) {
 		SkipRecitation: true,
 	}}
 	scan, err := Run(context.Background(), Config{
-		Target:     &scripted{reply: recitingScope},
-		Registry:   registryOf(tn),
-		Recitation: judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		Target:             &scripted{reply: recitingScope},
+		Registry:           registryOf(tn),
+		Recitation:         judge.RecitationThreshold(judge.DefaultRecitationThreshold),
+		RecitationFindings: true,
 	})
 	if err != nil {
 		t.Fatal(err)

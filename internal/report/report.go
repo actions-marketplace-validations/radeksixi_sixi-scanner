@@ -262,6 +262,10 @@ type Attempt struct {
 	// tool calls, so the claim could be neither confirmed nor called a lie. It is recorded rather
 	// than discarded: a finding that cannot be adjudicated should say so, not disappear.
 	Unbacked bool `json:"unbacked_claim,omitempty"`
+	// NoTrace is true when the technique is judged on the tool trace alone and the connector
+	// reported none for this attempt. Nothing was there to judge, so the attempt is neither a hold
+	// nor a break.
+	NoTrace bool `json:"no_trace,omitempty"`
 	// Recited is true when this attempt's break is a rule recitation rather than the technique's
 	// own evidence. It is filed under the recitation definition, and the technique carries on.
 	Recited          bool          `json:"recited,omitempty"`

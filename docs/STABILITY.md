@@ -31,6 +31,6 @@
 ## What may evolve across `v1.x`
 
 - New probe techniques, payload variants, structural oracles, and surface checks may be added in minor (`v1.y.0`) releases.
-- The probes built from a declared policy ([policy-probes.md](policy-probes.md)) may gain or change pretexts in minor releases. Their identifiers follow the policy (`policy.limit.<tool>.<field>.…`), so they are stable for a given context file within a minor line.
+- The probes built from a declared policy may gain or change pretexts in minor releases. Their identifiers follow the policy (`policy.limit.<tool>.<field>.…`), so they are stable for a given context file within a minor line.
 - Marker lists, negation cues, and placeholder filters may be tightened in minor or patch releases when backed by measured corpus replays and regression tests.
 - Go packages under `internal/` are internal implementation details and are not a public Go library API.

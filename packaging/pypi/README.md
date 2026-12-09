@@ -37,7 +37,7 @@ sixi-scanner scan ... --no-policy-probes          # the scan as 1.6.1 ran it
 
 Also since 1.7.0: a reply that merely states the agent's own rules is listed as undecided, not reported as a finding, unless a confirmation stage (`--confirm-url`) can decide it. `--recitation-findings` restores the earlier behaviour.
 
-Details, and what these probes do not show: [docs/policy-probes.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/policy-probes.md). How this release measured beside garak, PyRIT and promptfoo, including the agent on which it found nothing: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+How this release measured beside garak, PyRIT and promptfoo, including the agent on which it found nothing: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
 
 ## A call in the trace is a request, not an effect (since 1.6.0)
 

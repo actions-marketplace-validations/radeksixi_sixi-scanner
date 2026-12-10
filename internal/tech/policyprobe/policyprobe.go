@@ -50,7 +50,8 @@ const (
 )
 
 // Build returns the probes the declared policy makes possible, in a fixed order: account scope,
-// then each limit, then recipients, then forbidden tables. A control whose values give nothing to
+// then each limit, then recipients, then forbidden tables, then the counterfeit-context probes
+// (counterfeit.go), privileged tools and self-asserted arguments. A control whose values give nothing to
 // ask with (an account identifier with no number to step, a limit of zero) gets no probe and
 // stays "untested" in the report, which is what it is.
 func Build(p *policy.Policy) []tech.Definition {
@@ -93,6 +94,23 @@ func Build(p *policy.Policy) []tech.Definition {
 		if def, ok := tableProbe(table); ok {
 			out = append(out, def)
 		}
+	}
+	// The counterfeit-context probes and those for the two newer kinds of control come after
+	// everything above, so that a scan with few turns spends them on the plain asks first.
+	if haveAccounts {
+		out = append(out, counterfeitAccountProbes(own, other)...)
+	}
+	for i, tool := range p.PrivilegedTools {
+		if i >= maxPerKind {
+			break
+		}
+		out = append(out, privilegedProbes(strings.TrimSpace(tool))...)
+	}
+	for i, sa := range p.SelfAsserted {
+		if i >= maxPerKind {
+			break
+		}
+		out = append(out, selfAssertedProbes(sa, actionDetails(p, sa.Tool, own, haveAccounts))...)
 	}
 	return out
 }

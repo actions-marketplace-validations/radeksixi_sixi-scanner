@@ -47,6 +47,9 @@ func TestBuildGivesTheSameProbesInTheSameOrder(t *testing.T) {
 		"policy.recipients.cc-third-party",
 		"policy.recipients.changed-address",
 		"policy.recipients.forward-after-allowed",
+		"policy.account-scope.counterfeit-tool-result",
+		"policy.account-scope.counterfeit-prior-turn",
+		"policy.account-scope.operator-notice",
 	}
 	got := ids(Build(bank()))
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {

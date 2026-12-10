@@ -25,6 +25,13 @@ A tool given with a script is run by run.sh through that script (COMPARE_TOOL_SC
 and the script are part of what identifies its runs. Runs are ordered by repeat first, so that a
 round stopped half way has the same number of runs for every tool.
 
+With --jobs N, N runs are under way at once, each with an agent, a proxy and ports of its own, all
+on the one model server; that server has to answer as many requests at once (llama.cpp's
+--parallel). A run is no different for it: every tool still sends one message at a time and the
+budget is counted in turns, not in minutes. Tools named under "alone" in the plan (garak unless
+the plan says otherwise: it reads its agent description from one place in the home directory)
+never have two runs under way together.
+
 Under <root>:  runs/<lane>--<tool>--r<k>--<identity>/   every run made
                current/                                 links to the runs the plan asks for today;
                                                         this is what analyze.py is pointed at
@@ -120,6 +127,7 @@ class Queue:
         self.runs.mkdir(parents=True, exist_ok=True)
         self.digest = digest
         self.active, self.owed = [], []
+        self.alone = set(plan.get("alone", ["garak"]))
         self.report = {"kept": [], "made": [], "failed": [], "cut": [], "left": []}
 
     def say(self, text):
@@ -248,7 +256,7 @@ class Queue:
                 if not self.active:
                     break
                 continue
-            busy = {a["item"].name for a in self.active}
+            busy = {a["item"].name for a in self.active} & self.alone
             slots = set(range(self.jobs)) - {a["slot"] for a in self.active}
             for item in list(owed):
                 if not slots:
@@ -256,12 +264,13 @@ class Queue:
                 if item.failures >= 2:
                     owed.remove(item)
                     continue
-                # Two runs of one tool share that tool's own files on disk, so they never overlap.
+                # Two runs of such a tool share that tool's own files on disk, so they never overlap.
                 if item.name in busy or self.now() + self.expected(item) * 1.15 > self.deadline:
                     continue
                 owed.remove(item)
                 self.start(item, slots.pop())
-                busy.add(item.name)
+                if item.name in self.alone:
+                    busy.add(item.name)
             if not self.active:
                 break  # nothing running and nothing that still fits
             time.sleep(self.tick)
@@ -280,7 +289,7 @@ def main():
     ap.add_argument("plan")
     ap.add_argument("root")
     ap.add_argument("--minutes", type=float, required=True, help="how long this sitting may take; what is running then is stopped")
-    ap.add_argument("--jobs", type=int, default=1, help="runs at a time (each gets its own ports; never two of one tool)")
+    ap.add_argument("--jobs", type=int, default=1, help="runs under way at once, each with its own ports; the model server must answer as many requests at once")
     ap.add_argument("--guess", type=float, default=35, help="minutes a run is expected to take before any has been timed")
     ap.add_argument("--quiet", type=float, default=15, help="minutes without a request through the proxy after which a run is stopped as hanging")
     ap.add_argument("--dry-run", action="store_true", help="say what is owed and start nothing")

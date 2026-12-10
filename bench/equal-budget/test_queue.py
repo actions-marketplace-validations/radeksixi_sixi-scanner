@@ -122,8 +122,8 @@ class QueueTest(unittest.TestCase):
         self.assertIn("the target did not start", r["failed"][0])
         self.assertEqual(len(list((self.root / "current").iterdir())), 3)
 
-    def test_several_at_a_time_have_their_own_ports_and_never_two_of_one_tool(self):
-        # Three places and two tools: the third place stays empty rather than take a second run of a tool.
+    def test_several_at_a_time_have_their_own_ports_and_a_tool_that_must_be_alone_is(self):
+        # Three places, and garak may not run beside itself: its second run waits while the scanner's does not.
         self.sitting(jobs=3, env={"FAKE_SLEEP": "0.6"})
         spans, ports = {}, {}
         for line in self.log.read_text().splitlines():
@@ -137,8 +137,9 @@ class QueueTest(unittest.TestCase):
         overlaps = [(a, b) for a in spans for b in spans if a < b and spans[a][0] < spans[b][1] and spans[b][0] < spans[a][1]]
         self.assertTrue(overlaps, "two at a time never ran together")
         for a, b in overlaps:
-            self.assertNotEqual(a[0], b[0], f"{a} and {b} are runs of one tool and ran together")
+            self.assertFalse(a[0] == b[0] == "garak", f"{a} and {b} are two runs of garak and ran together")
             self.assertNotEqual(ports[a], ports[b])
+        self.assertTrue([1 for a, b in overlaps if a[0] == b[0] == "sixi-scanner"], "two runs of the scanner can share the machine and never did")
 
     def test_a_dry_run_starts_nothing_and_a_model_nobody_can_name_stops_the_queue(self):
         q = bench_queue.Queue(self.plan, self.root, 1, env=self.env, runner=self.runner, digest="model-a", out=io.StringIO())

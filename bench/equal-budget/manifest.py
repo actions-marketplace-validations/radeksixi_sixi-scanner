@@ -8,6 +8,7 @@ results table states what a run recorded and not what somebody typed. Standard l
 """
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -149,6 +150,13 @@ def identity(kv, model):
         "target": checkout(kv.get("target_dir", "")),
         "harness": {f.name: sha256_file(f) for f in files if f.is_file()},
     }
+    # Flags given to the tool on top of what this harness gives it. Named only when there are
+    # any, so that a run made without them stays the run it was.
+    flags = kv.get("flags")
+    if flags is None:
+        flags = os.environ.get("COMPARE_TOOL_FLAGS", "")
+    if flags.strip():
+        what["flags"] = flags.strip()
     return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16], what
 
 

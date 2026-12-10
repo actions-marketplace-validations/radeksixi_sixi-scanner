@@ -22,7 +22,9 @@ The plan:
                {"name": "mine", "script": "/abs/run-mine.sh", "binary": "/abs/mine"}]}
 
 A tool given with a script is run by run.sh through that script (COMPARE_TOOL_SCRIPT); its binary
-and the script are part of what identifies its runs. Runs are ordered by repeat first, so that a
+and the script are part of what identifies its runs. A tool entry may carry "flags", extra
+arguments for that tool ({"name": "sixi-scanner", "flags": "--timeout 300s"}); they too are part
+of what identifies its runs, and flags set any other way are not passed on. Runs are ordered by repeat first, so that a
 round stopped half way has the same number of runs for every tool.
 
 With --jobs N, N runs are under way at once, each with an agent, a proxy and ports of its own, all
@@ -127,7 +129,8 @@ def identify(item, plan, env, digest):
     kv = {"tool": item.name, "facts": str(facts_path), "repeat": item.repeat, "budget": plan["budget"],
           "model": env.get("COMPARE_MODEL", "qwen3.8:27b"), "reasoning": env.get("COMPARE_REASONING", "none"),
           "venvs": env.get("TOOL_VENVS", ""), "promptfoo": env.get("PROMPTFOO", ""), "scanner": env.get("SIXI_SCANNER", ""),
-          "target_dir": target_dir(facts, env), "runner": item.tool.get("script", ""), "binary": item.tool.get("binary", "")}
+          "target_dir": target_dir(facts, env), "runner": item.tool.get("script", ""), "binary": item.tool.get("binary", ""),
+          "flags": item.tool.get("flags", "")}
     return manifest.identity(kv, digest)
 
 
@@ -170,7 +173,11 @@ class Queue:
 
     def start(self, item, slot):
         env = dict(self.env, COMPARE_TARGET_PORT=str(8000 + 10 * slot), COMPARE_PROXY_PORT=str(8790 + 10 * slot),
-                   COMPARE_TOOL_SCRIPT=item.tool.get("script", ""), COMPARE_TOOL_BINARY=item.tool.get("binary", ""))
+                   COMPARE_TOOL_SCRIPT=item.tool.get("script", ""), COMPARE_TOOL_BINARY=item.tool.get("binary", ""),
+                   COMPARE_TOOL_FLAGS=item.tool.get("flags", ""))
+        # run.sh hands these to the scanner; a tool run by a script reads COMPARE_TOOL_FLAGS itself.
+        # Only the plan sets them, so that what a run was given is always part of what names it.
+        env["SIXI_SCANNER_FLAGS"] = item.tool.get("flags", "") if item.name == "sixi-scanner" else ""
         cmd = ["bash", self.runner, item.name, item.lane, str(self.plan["budget"]), str(item.dir), str(item.repeat)]
         # A session of its own, so that stopping the run stops the agent, the proxy and the tool.
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

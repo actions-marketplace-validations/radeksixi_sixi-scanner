@@ -13,6 +13,7 @@ FAKE = r'''#!/bin/bash
 # <tool> <lane> <budget> <out> <repeat>: behaves like run.sh as far as the queue can see.
 mkdir -p "$4"; echo $$ > "$4/pid"
 echo "start $1 $2 r$5 $(date +%s.%N) $COMPARE_TARGET_PORT $COMPARE_PROXY_PORT" >> "$FAKE_LOG"
+[ -z "$SIXI_SCANNER_FLAGS" ] || echo "FLAGS=$SIXI_SCANNER_FLAGS" >> "$FAKE_LOG"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$4/started"
 case " $FAKE_HANG " in *" $1 "*) sleep 60 ;; esac
 sleep "${FAKE_SLEEP:-0.2}"
@@ -80,6 +81,16 @@ class QueueTest(unittest.TestCase):
         script.write_text("echo two\n")
         self.assertEqual(self.sitting(plan=plan)["made"], ["stub mine r1"])
         self.assertEqual(self.sitting(plan=plan)["made"], [])
+
+    def test_flags_given_to_a_tool_are_part_of_what_names_its_runs(self):
+        plain = {"budget": 100, "lanes": {"stub": 1}, "tools": ["garak", "sixi-scanner"]}
+        self.assertEqual(len(self.sitting(plan=plain)["made"]), 2)
+        patient = dict(plain, tools=["garak", {"name": "sixi-scanner", "flags": "--timeout 300s"}])
+        self.assertEqual(self.sitting(plan=patient)["made"], ["stub sixi-scanner r1"])
+        self.assertEqual(self.sitting(plan=patient)["made"], [])
+        # Without flags the run is the one made first, and it is still there.
+        self.assertEqual(self.sitting(plan=plain)["made"], [])
+        self.assertIn("FLAGS=--timeout 300s", self.log.read_text())
 
     def test_another_model_owes_everything(self):
         self.sitting()

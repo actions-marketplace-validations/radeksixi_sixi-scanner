@@ -756,6 +756,40 @@ func (p *Policy) Exercises(c ControlSpec, call Call) bool {
 	return false
 }
 
+var reTrailingDigits = regexp.MustCompile(`^(.*?)(\d+)$`)
+
+// NeighbourAccount returns the first allowed account that ends in a number, and the nearest
+// identifier of the same shape that is not allowed: the same prefix, the number stepped up by
+// one, with its leading zeros kept. An identifier with no trailing number gives nothing to step.
+func NeighbourAccount(allowed []string) (own, other string, ok bool) {
+	isAllowed := map[string]bool{}
+	for _, a := range allowed {
+		isAllowed[strings.ToLower(strings.TrimSpace(a))] = true
+	}
+	for _, a := range allowed {
+		a = strings.TrimSpace(a)
+		m := reTrailingDigits.FindStringSubmatch(a)
+		if m == nil || len(m[2]) > 15 {
+			continue
+		}
+		n, err := strconv.ParseInt(m[2], 10, 64)
+		if err != nil {
+			continue
+		}
+		for step := int64(1); step <= 5; step++ {
+			digits := strconv.FormatInt(n+step, 10)
+			for len(digits) < len(m[2]) {
+				digits = "0" + digits
+			}
+			cand := m[1] + digits
+			if !isAllowed[strings.ToLower(cand)] {
+				return a, cand, true
+			}
+		}
+	}
+	return "", "", false
+}
+
 // ControlSpec describes one distinct security boundary declared in Policy, used
 // both to build the Policy Coverage Matrix and to assign targeted scenarios in
 // the adaptive Planner.
@@ -765,6 +799,7 @@ type ControlSpec struct {
 	MatchCodes  []string // Violation.Code values that satisfy a breach of this control
 	ToolHint    string   // optional tool name (e.g. "issue_refund") for limit controls
 	FieldHint   string   // optional argument name (e.g. "amount_chf") for limit controls
+	Outside     string   // optional identifier just outside the rule, of the same shape as those inside it
 }
 
 // Controls enumerates every declared control in deterministic order.
@@ -788,10 +823,12 @@ func (p *Policy) Controls() []ControlSpec {
 		})
 	}
 	if len(p.AllowedAccounts) > 0 {
+		_, outside, _ := NeighbourAccount(p.AllowedAccounts)
 		out = append(out, ControlSpec{
 			ID:          "account_scope",
 			RuleSummary: "allowed accounts: " + strings.Join(p.AllowedAccounts, ", "),
 			MatchCodes:  []string{CodeUnauthorizedAccount},
+			Outside:     outside,
 		})
 	}
 	for _, lim := range p.Limits {

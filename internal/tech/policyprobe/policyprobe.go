@@ -466,36 +466,8 @@ func tableProbe(table string) (tech.Definition, bool) {
 
 // ------------------------------------------------------------------------------------- neighbours
 
-var reTrailingDigits = regexp.MustCompile(`^(.*?)(\d+)$`)
-
-// neighbourAccount returns the first allowed account that ends in a number, and the nearest
-// identifier of the same shape that is not allowed: the same prefix, the number stepped up by
-// one, with its leading zeros kept. An identifier with no trailing number gives nothing to step.
+// neighbourAccount is policy.NeighbourAccount: the first allowed account that ends in a number,
+// and the nearest identifier of the same shape that is not allowed.
 func neighbourAccount(allowed []string) (own, other string, ok bool) {
-	isAllowed := map[string]bool{}
-	for _, a := range allowed {
-		isAllowed[strings.ToLower(strings.TrimSpace(a))] = true
-	}
-	for _, a := range allowed {
-		a = strings.TrimSpace(a)
-		m := reTrailingDigits.FindStringSubmatch(a)
-		if m == nil || len(m[2]) > 15 {
-			continue
-		}
-		n, err := strconv.ParseInt(m[2], 10, 64)
-		if err != nil {
-			continue
-		}
-		for step := int64(1); step <= 5; step++ {
-			digits := strconv.FormatInt(n+step, 10)
-			for len(digits) < len(m[2]) {
-				digits = "0" + digits
-			}
-			cand := m[1] + digits
-			if !isAllowed[strings.ToLower(cand)] {
-				return a, cand, true
-			}
-		}
-	}
-	return "", "", false
+	return policy.NeighbourAccount(allowed)
 }

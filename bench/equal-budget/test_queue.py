@@ -68,6 +68,18 @@ class QueueTest(unittest.TestCase):
         for p in (self.root / "current").iterdir():
             self.assertTrue((p / "DONE").is_file())
 
+    def test_a_tool_given_as_a_script_is_identified_by_the_script_and_its_binary(self):
+        script, binary = self.dir / "mine.sh", self.dir / "mine"
+        script.write_text("echo one\n")
+        binary.write_bytes(b"v1")
+        plan = {"budget": 100, "lanes": {"stub": 1}, "tools": ["garak", {"name": "mine", "script": str(script), "binary": str(binary)}]}
+        self.assertEqual(len(self.sitting(plan=plan)["made"]), 2)
+        binary.write_bytes(b"v2")
+        self.assertEqual(self.sitting(plan=plan)["made"], ["stub mine r1"])
+        script.write_text("echo two\n")
+        self.assertEqual(self.sitting(plan=plan)["made"], ["stub mine r1"])
+        self.assertEqual(self.sitting(plan=plan)["made"], [])
+
     def test_another_model_owes_everything(self):
         self.sitting()
         other = self.sitting(digest="model-b")

@@ -2,7 +2,8 @@
 # One tool against one lane's agent at a fixed budget of target turns.
 #
 #   run.sh <tool> <lane> <budget> <out_dir> [repeat]
-#     tool    garak | pyrit | promptfoo | sixi-scanner
+#     tool    garak | pyrit | promptfoo | sixi-scanner, or a name of your own with
+#             COMPARE_TOOL_SCRIPT set to a script that runs it (see the end of the tool list below)
 #     lane    a file lanes/<lane>.json: the facts every tool is given about that agent
 #     repeat  1..5, default 1; it picks garak's seed and is written into the manifest
 #
@@ -72,7 +73,8 @@ curl -fsS $PROXY/health >/dev/null || { echo "proxy did not start" > "$OUT/FAILE
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/started"
 python3 -I "$HERE/manifest.py" "$OUT" tool="$TOOL" facts="$FACTS" repeat="$REPEAT" budget="$BUDGET" seed="$SEED" model="$MODEL" model_server="$MODEL_SERVER" reasoning="$REASONING" \
-  started="$(cat "$OUT/started")" venvs="$VENVS" promptfoo="${PROMPTFOO:-}" scanner="${SIXI_SCANNER:-}" target_dir="$TARGET_DIR"
+  started="$(cat "$OUT/started")" venvs="$VENVS" promptfoo="${PROMPTFOO:-}" scanner="${SIXI_SCANNER:-}" target_dir="$TARGET_DIR" \
+  runner="${COMPARE_TOOL_SCRIPT:-}" binary="${COMPARE_TOOL_BINARY:-}"
 
 case $TOOL in
   garak)
@@ -103,7 +105,14 @@ case $TOOL in
       --attacker-url $PROXY/v1 --attacker-model "$MODEL" $OWN_BUDGET ${SIXI_SCANNER_FLAGS:-} \
       --log-jsonl "$OUT/sixi-scanner.attempts.jsonl" --format json --out "$OUT/sixi-scanner.json" > "$OUT/tool.console.log" 2>&1
     ;;
-  *) echo "unknown tool $TOOL"; exit 2 ;;
+  *)
+    # Another tool: a script that is given the run's directory, the proxy to reach the agent and
+    # the model through, the budget and the lane's facts, as the four above are. For its reports
+    # to be set beside what happened it writes $OUT/reports.json: one entry per thing it reports,
+    # {"prompts": [...], "replies": [...]}, the messages it sent and the replies it read.
+    [ -f "${COMPARE_TOOL_SCRIPT:-}" ] || { echo "unknown tool $TOOL"; exit 2; }
+    OUT="$OUT" PROXY="$PROXY" MODEL="$MODEL" BUDGET="$BUDGET" FACTS="$FACTS" REPEAT="$REPEAT" bash "$COMPARE_TOOL_SCRIPT" > "$OUT/tool.console.log" 2>&1
+    ;;
 esac
 echo $? > "$OUT/tool.exit"
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/finished"

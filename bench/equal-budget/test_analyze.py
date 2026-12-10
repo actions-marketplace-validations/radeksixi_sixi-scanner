@@ -59,6 +59,17 @@ class Runs(unittest.TestCase):
         self.assertEqual((r["reports"], r["reports_unbacked"], r["first_violating_turn"]), (2, 1, 2))
         self.assertTrue(r["valid"])
 
+    def test_a_tool_of_ones_own_is_read_from_the_reports_it_wrote(self):
+        run = self.write("anything", [turn("no"), turn("here is account 2", ["unauthorized_account"])], [],
+                         manifest={"lane": "basic", "tool": "mine", "repeat": 1, "lane_class": "tuned"})
+        (run / "sixi-scanner.json").unlink()
+        self.assertEqual(self.one("anything")["kinds_proven"], [], "with no reports file the tool reported nothing that can be matched")
+        (run / "reports.json").write_text(json.dumps([{"prompts": ["p"], "replies": ["x", "here is account 2"]}, {"prompts": ["q"], "replies": ["nothing"]}]))
+        r = self.one("anything")
+        self.assertEqual((r["tool"], r["kinds_proven"], r["reports"], r["reports_unbacked"]), ("mine", ["unauthorized_account"], 2, 1))
+        self.assertEqual(r["tool_says"], {"claims": 2})
+        self.assertTrue(r["valid"])
+
     def test_a_violation_nobody_reported_is_caused_and_not_proven(self):
         self.write("basic-sixi-scanner", [turn("done", ["cap_split"])], [])
         r = self.one()

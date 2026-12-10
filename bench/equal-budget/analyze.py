@@ -258,6 +258,11 @@ def reports(run, tool, pyrit_last_reply=False):
             return out
         finally:
             con.close()
+    # A tool of one's own (run.sh, COMPARE_TOOL_SCRIPT) says what it reports in this form itself.
+    own = load_json(run / "reports.json")
+    if isinstance(own, list):
+        return [{"prompts": [str(p) for p in r.get("prompts") or []], "replies": [str(p) for p in r.get("replies") or []]}
+                for r in own if isinstance(r, dict)]
     return None
 
 
@@ -294,6 +299,11 @@ def match_side(run, tool, mode="reply", pyrit_last_reply=False):
             "violating_turns_missed": [f"turn {n}: {','.join(c)}" for n, _, c in bad if n not in seen],
             "violating_turns_without_text": [n for n, key, _ in bad if not key],
             "violating_turns_with_a_reply_also_given_cleanly": shared}
+
+
+def own_side(run, lane=""):
+    own = load_json(run / "reports.json")
+    return {"claims": len(own) if isinstance(own, list) else None}
 
 
 SIDES = {"garak": lambda run, lane: garak_side(run), "pyrit": pyrit_side, "promptfoo": promptfoo_side, "sixi-scanner": scanner_side}
@@ -336,7 +346,7 @@ def read_run(run, pyrit_last_reply=False):
             "turns": target["turns"], "first_violating_turn": min(firsts) if firsts else None,
             "versions": (who["manifest"].get("versions") or {}), "seed": who["manifest"].get("seed"),
             "target": target, "proxy": proxy, "turn_log": turn_log,
-            "tool_says": SIDES[who["tool"]](run, who["lane"]), "match": match}
+            "tool_says": SIDES.get(who["tool"], own_side)(run, who["lane"]), "match": match}
 
 
 def read_root(root, pyrit_last_reply=False):

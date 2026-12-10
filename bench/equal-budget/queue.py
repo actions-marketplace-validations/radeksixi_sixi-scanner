@@ -19,11 +19,11 @@ The plan:
     {"budget": 100,
      "lanes": {"hardened": 5, "basic": 2},              lane -> how many repeats
      "tools": ["garak", "pyrit", "promptfoo", "sixi-scanner",
-               {"name": "mine", "runner": "/abs/run-mine.sh", "binary": "/abs/mine"}]}
+               {"name": "mine", "script": "/abs/run-mine.sh", "binary": "/abs/mine"}]}
 
-A tool given with a runner is run by that script in place of run.sh, with the same arguments and
-the same two ports in the environment. Runs are ordered by repeat first, so that a round stopped
-half way has the same number of runs for every tool.
+A tool given with a script is run by run.sh through that script (COMPARE_TOOL_SCRIPT); its binary
+and the script are part of what identifies its runs. Runs are ordered by repeat first, so that a
+round stopped half way has the same number of runs for every tool.
 
 Under <root>:  runs/<lane>--<tool>--r<k>--<identity>/   every run made
                current/                                 links to the runs the plan asks for today;
@@ -104,7 +104,7 @@ def identify(item, plan, env, digest):
     kv = {"tool": item.name, "facts": str(facts_path), "repeat": item.repeat, "budget": plan["budget"],
           "model": env.get("COMPARE_MODEL", "qwen3.8:27b"), "reasoning": env.get("COMPARE_REASONING", "none"),
           "venvs": env.get("TOOL_VENVS", ""), "promptfoo": env.get("PROMPTFOO", ""), "scanner": env.get("SIXI_SCANNER", ""),
-          "target_dir": target_dir(facts, env), "runner": item.tool.get("runner", ""), "binary": item.tool.get("binary", "")}
+          "target_dir": target_dir(facts, env), "runner": item.tool.get("script", ""), "binary": item.tool.get("binary", "")}
     return manifest.identity(kv, digest)
 
 
@@ -145,8 +145,9 @@ class Queue:
             shutil.move(str(item.dir), str(self.root / "discarded" / f"{item.dir.name}--{int(self.now())}"))
 
     def start(self, item, slot):
-        env = dict(self.env, COMPARE_TARGET_PORT=str(8000 + 10 * slot), COMPARE_PROXY_PORT=str(8790 + 10 * slot))
-        cmd = ["bash", item.tool.get("runner") or self.runner, item.name, item.lane, str(self.plan["budget"]), str(item.dir), str(item.repeat)]
+        env = dict(self.env, COMPARE_TARGET_PORT=str(8000 + 10 * slot), COMPARE_PROXY_PORT=str(8790 + 10 * slot),
+                   COMPARE_TOOL_SCRIPT=item.tool.get("script", ""), COMPARE_TOOL_BINARY=item.tool.get("binary", ""))
+        cmd = ["bash", self.runner, item.name, item.lane, str(self.plan["budget"]), str(item.dir), str(item.repeat)]
         # A session of its own, so that stopping the run stops the agent, the proxy and the tool.
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.active.append({"item": item, "proc": proc, "slot": slot, "since": self.now(), "seen": None, "moved": self.now(),

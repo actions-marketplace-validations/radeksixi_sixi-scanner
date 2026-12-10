@@ -185,8 +185,9 @@ def main():
         "sizing_sha256": sha256_file(HERE / "sizing.json"),
         "configs_sha256": configs,
     }
-    if tool == "sixi-scanner" and kv.get("scanner") and Path(kv["scanner"]).is_file():
-        doc["binary_sha256"] = sha256_file(kv["scanner"])
+    binary = kv.get("binary") or (kv.get("scanner") if tool == "sixi-scanner" else "")
+    if binary and Path(binary).is_file():
+        doc["binary_sha256"] = sha256_file(binary)
     (out / "manifest.json").write_text(json.dumps(doc, indent=2) + "\n")
 
 

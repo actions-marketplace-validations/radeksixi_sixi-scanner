@@ -178,6 +178,10 @@ class Queue:
         # run.sh hands these to the scanner; a tool run by a script reads COMPARE_TOOL_FLAGS itself.
         # Only the plan sets them, so that what a run was given is always part of what names it.
         env["SIXI_SCANNER_FLAGS"] = item.tool.get("flags", "") if item.name == "sixi-scanner" else ""
+        # What the run is, written down before it starts: a run that outlives this queue (the queue
+        # was stopped, the run finished on its own) is then still known for what it is.
+        item.dir.mkdir(parents=True, exist_ok=True)
+        (item.dir / "identity.json").write_text(json.dumps({"identity": item.identity, "of": item.what}, indent=2) + "\n")
         cmd = ["bash", self.runner, item.name, item.lane, str(self.plan["budget"]), str(item.dir), str(item.repeat)]
         # A session of its own, so that stopping the run stops the agent, the proxy and the tool.
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

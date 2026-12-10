@@ -144,6 +144,19 @@ class QueueTest(unittest.TestCase):
         self.assertEqual(len(again["made"]), 3)
         self.assertEqual(len(again["kept"]), 3)
 
+    def test_a_run_that_outlives_its_queue_is_still_known_for_what_it_is(self):
+        # The queue is stopped while a run is under way (the sitting was to go on past its time).
+        # The run finishes on its own; the next sitting keeps it and does not make it again.
+        plan = {"budget": 100, "lanes": {"stub": 1}, "tools": ["sixi-scanner"]}
+        q = bench_queue.Queue(plan, self.root, 1, env=self.env, runner=self.runner, guess=1 / 60, digest="model-a", out=io.StringIO())
+        item = bench_queue.items(plan)[0]
+        item.identity, item.what = bench_queue.identify(item, plan, q.env, "model-a")
+        item.dir = q.runs / f"{item.lane}--{item.name}--r{item.repeat}--{item.identity}"
+        q.start(item, 0)
+        q.active[0]["proc"].wait()   # nobody reaps it: the queue is gone
+        again = self.sitting(plan=plan)
+        self.assertEqual((again["kept"], again["made"]), (["stub sixi-scanner r1"], []))
+
     def test_no_file_here_hides_a_module_of_python_itself(self):
         # A tool started with a script from this folder finds the folder first on its import
         # path. A file named queue.py here once stood in for Python's own queue and stopped a

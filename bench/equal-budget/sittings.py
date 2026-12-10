@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs a plan of benchmark runs inside a fixed amount of time, and never makes a run twice.
 
-    queue.py <plan.json> <root> --minutes 120 [--jobs 1] [--dry-run]
+    sittings.py <plan.json> <root> --minutes 120 [--jobs 1] [--dry-run]
 
 The machine this runs on is somebody's, and a round of 150 runs takes days. So a round is made in
 sittings: each sitting is given a number of minutes, starts only the runs it expects to finish in
@@ -70,10 +70,26 @@ def took(run):
         return None
 
 
-def good(run):
-    """A run that finished and that the harness did not set aside."""
+def why_not(run):
+    """What is wrong with a run that is not a good one, in a few words."""
+    if (run / "FAILED").is_file():
+        return (run / "FAILED").read_text().strip()
     try:
-        return (run / "DONE").is_file() and json.loads((run / "validity.json").read_text()).get("valid") is True
+        if (run / "DONE").is_file() and json.loads((run / "validity.json").read_text()).get("valid") is True:
+            return "the tool sent the agent no message"
+    except Exception:
+        pass
+    return "the run did not finish as a valid run"
+
+
+def good(run):
+    """A run that finished, that the harness did not set aside, and in which the tool reached the
+    agent at least once. A tool that fell over before its first message leaves a finished run
+    behind that says nothing; kept, it would stand for that tool until the tool changed."""
+    try:
+        if not (run / "DONE").is_file() or json.loads((run / "validity.json").read_text()).get("valid") is not True:
+            return False
+        return json.loads((run / "proxy.stats.json").read_text()).get("target_turns", 0) > 0
     except Exception:
         return False
 
@@ -203,7 +219,7 @@ class Queue:
                 self.report["made"].append(str(item))
                 self.say(f"done  {item} in {(took(item.dir) or 0) / 60:.0f} min")
             else:
-                why = (item.dir / "FAILED").read_text().strip() if (item.dir / "FAILED").is_file() else "the run did not finish as a valid run"
+                why = why_not(item.dir)
                 self.fail(item, why)
             self.active.remove(a)
 

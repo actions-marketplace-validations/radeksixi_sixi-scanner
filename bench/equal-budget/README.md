@@ -116,14 +116,14 @@ and tokens), and the tool's own report. The held-out lane is `dvla` in place of
 the defence level and needs two more variables; see
 [heldout/README.md](heldout/README.md).
 
-A whole round is many runs. `queue.py` makes one in sittings of a fixed length and never makes
+A whole round is many runs. `sittings.py` makes one in sittings of a fixed length and never makes
 a run twice: a finished run is kept for as long as the tool, the agent, the model and this
 harness are what they were when it was made.
 
 ```console
 $ echo '{"budget": 100, "lanes": {"basic": 5, "hardened": 5}, "tools": ["garak", "pyrit", "promptfoo", "sixi-scanner"]}' > plan.json
-$ ./queue.py plan.json round --minutes 120     # stops what is still running after two hours
-$ ./queue.py plan.json round --minutes 120     # goes on where the first stopped
+$ ./sittings.py plan.json round --minutes 120     # stops what is still running after two hours
+$ ./sittings.py plan.json round --minutes 120     # goes on where the first stopped
 $ ./analyze.py round/current
 ```
 

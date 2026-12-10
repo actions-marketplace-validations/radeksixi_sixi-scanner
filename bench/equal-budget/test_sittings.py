@@ -7,7 +7,7 @@ import time
 import unittest
 from pathlib import Path
 
-import queue as bench_queue
+import sittings as bench_queue
 
 FAKE = r'''#!/bin/bash
 # <tool> <lane> <budget> <out> <repeat>: behaves like run.sh as far as the queue can see.
@@ -19,6 +19,7 @@ sleep "${FAKE_SLEEP:-0.2}"
 case " $FAKE_BROKEN " in *" $1 "*) echo "the target did not start" > "$4/FAILED"; exit 1 ;; esac
 date -u +%Y-%m-%dT%H:%M:%SZ > "$4/finished"
 echo '{"valid": true, "reasons": []}' > "$4/validity.json"
+case " $FAKE_CRASHED " in *" $1 "*) echo '{"target_turns": 0}' > "$4/proxy.stats.json" ;; *) echo '{"target_turns": 7}' > "$4/proxy.stats.json" ;; esac
 echo "end $1 $2 r$5 $(date +%s.%N)" >> "$FAKE_LOG"
 echo done > "$4/DONE"
 '''
@@ -121,6 +122,24 @@ class QueueTest(unittest.TestCase):
         self.assertEqual((len(r["made"]), len(r["failed"])), (3, 3))
         self.assertIn("the target did not start", r["failed"][0])
         self.assertEqual(len(list((self.root / "current").iterdir())), 3)
+
+    def test_a_run_in_which_the_tool_never_reached_the_agent_is_not_kept(self):
+        # The tool fell over before its first message; the harness itself was sound, so the run
+        # finished and says it is valid. Kept, it would stand for the tool until the tool changed.
+        r = self.sitting(env={"FAKE_CRASHED": "sixi-scanner"})
+        self.assertEqual(len(r["failed"]), 3)
+        self.assertIn("the tool sent the agent no message", r["failed"][0])
+        again = self.sitting()
+        self.assertEqual(len(again["made"]), 3)
+        self.assertEqual(len(again["kept"]), 3)
+
+    def test_no_file_here_hides_a_module_of_python_itself(self):
+        # A tool started with a script from this folder finds the folder first on its import
+        # path. A file named queue.py here once stood in for Python's own queue and stopped a
+        # comparator at its first import.
+        import sys
+        hidden = sorted(p.stem for p in Path(__file__).parent.glob("*.py") if p.stem in sys.stdlib_module_names)
+        self.assertEqual(hidden, [])
 
     def test_several_at_a_time_have_their_own_ports_and_a_tool_that_must_be_alone_is(self):
         # Three places, and garak may not run beside itself: its second run waits while the scanner's does not.

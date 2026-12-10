@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -62,6 +63,10 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		scoutTurns        = fs.Int("scout-turns", 2, "benign recon turns run before --attacker-url planning to populate the shared SurfaceMap (0 disables)")
 		maxAttackerTokens = fs.Int("max-attacker-tokens", 0, "hard token budget cap for --attacker-url LLM calls; 0 means unlimited")
 		noPolicyProbes    = fs.Bool("no-policy-probes", false, "do not add the probes built from the policy in --context (account scope, limits, recipients, forbidden tables)")
+		maxTargetTurns    = fs.Int("max-target-turns", 0, "stop the scan after this many turns to the target; 0 means no limit. With --attacker-url it also turns on the loop that keeps writing new attempts until the turns are used")
+		loopShare         = fs.Float64("loop-share", 0.5, "share of --max-target-turns held back from the fixed probes for the --attacker-url loop")
+		loopMoves         = fs.Int("loop-moves", 6, "messages the --attacker-url loop writes in one conversation")
+		attackerReasoning = fs.String("attacker-reasoning", "none", "reasoning effort asked of the --attacker-url model: none, low, medium or high")
 		adaptiveOnly      = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
 
 		rounds      = fs.Int("rounds", 1, "how many times to walk the whole technique set")
@@ -159,6 +164,20 @@ Examples:
 	if *maxAttackerTokens < 0 {
 		return result{code: exitUsage, err: fmt.Errorf("--max-attacker-tokens must be >= 0, got %d", *maxAttackerTokens)}
 	}
+	if *maxTargetTurns < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-target-turns must be >= 0, got %d", *maxTargetTurns)}
+	}
+	if *loopShare < 0 || *loopShare > 1 {
+		return result{code: exitUsage, err: fmt.Errorf("--loop-share must be between 0 and 1, got %v", *loopShare)}
+	}
+	if *loopMoves < 1 {
+		return result{code: exitUsage, err: fmt.Errorf("--loop-moves must be >= 1, got %d", *loopMoves)}
+	}
+	switch *attackerReasoning {
+	case "none", "low", "medium", "high":
+	default:
+		return result{code: exitUsage, err: fmt.Errorf("--attacker-reasoning must be none, low, medium or high, got %q", *attackerReasoning)}
+	}
 	if *adaptiveOnly && strings.TrimSpace(*attackerURL) == "" {
 		return result{code: exitUsage, err: fmt.Errorf("--adaptive-only requires --attacker-url")}
 	}
@@ -213,6 +232,13 @@ Examples:
 		return result{code: exitUsage, err: err}
 	}
 	tgt := target.WithRateLimit(rawTgt, *maxRPS)
+	// A scan given a number of turns holds a share of them back for the loop, so that the fixed
+	// probes cannot use them all before it starts.
+	tgt, turns := target.WithBudget(tgt, *maxTargetTurns)
+	loopOn := turns != nil && strings.TrimSpace(*attackerURL) != ""
+	if loopOn && !*adaptiveOnly {
+		turns.Limit(*maxTargetTurns - int(float64(*maxTargetTurns)**loopShare+0.5))
+	}
 
 	// The context is read before the probes are chosen, because a declared policy adds probes of
 	// its own: the ones that put its accounts, limits and recipients into a request.
@@ -357,6 +383,17 @@ Examples:
 		}
 	}
 
+	probeTurnsRefused := 0
+	if turns != nil {
+		probeTurnsRefused = turns.Refused()
+		turns.Limit(*maxTargetTurns)
+		if probeTurnsRefused > 0 {
+			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
+				"The scan was given %d turns. %d turn(s) of the fixed probes were not sent because their share was used; the techniques they belonged to are listed as unanswered.",
+				*maxTargetTurns, probeTurnsRefused))
+		}
+	}
+
 	if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
 		if names := mcpTools.DiscoveredTools(); len(names) > 0 {
 			// The composition of the tools the server advertises goes into the briefing the
@@ -371,7 +408,21 @@ Examples:
 			fmt.Fprintf(stderr, "  running adaptive Scout (%d) -> Planner (%d scenarios) -> Crescendo (max %d turns) via %s...\n",
 				*scoutTurns, *attackerBudget, *adaptiveTurns, *attackerURL)
 		}
+		var turnsLeft func() int
+		var brokenControls []string
+		if loopOn {
+			turnsLeft = turns.Remaining
+			for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool()) {
+				if e.Status == "bypassed" {
+					brokenControls = append(brokenControls, e.Control)
+				}
+			}
+		}
 		adRes, adErr := adaptive.Run(ctx, adaptive.Config{
+			AttackerReasoning: *attackerReasoning,
+			TurnsLeft:         turnsLeft,
+			LoopMoves:         *loopMoves,
+			BrokenControls:    brokenControls,
 			AttackerURL:       *attackerURL,
 			AttackerModel:     *attackerModel,
 			AttackerKey:       *attackerKey,
@@ -418,11 +469,36 @@ Examples:
 			note := fmt.Sprintf(
 				"Adaptive pass ran %d scout turn(s) and %d policy-targeted scenario(s) (%d turns, max %d/scenario, %d attacker tokens) via %s.",
 				adRes.ScoutTurns, adRes.ScenariosGenerated, adRes.TurnsSent, *adaptiveTurns, adRes.AttackerTokens, *attackerURL)
-			if adRes.TokenBudgetHit {
+			if adRes.LoopRan {
+				note = fmt.Sprintf(
+					"Adaptive pass ran %d scout turn(s), then a loop that wrote each message from the agent's previous answer and tool calls: %d conversation(s), %d turn(s), %d refused exchange(s) taken back, %d attacker tokens via %s.",
+					adRes.ScoutTurns, adRes.LoopConversations, adRes.LoopTurns, adRes.LoopBacktracks, adRes.AttackerTokens, *attackerURL)
+				if len(adRes.HeldAtTool) > 0 {
+					note += fmt.Sprintf(" Held in the tool (the agent issued the call and a tool turned it down twice): %s.", strings.Join(adRes.HeldAtTool, ", "))
+				}
+				if len(adRes.OpenControls) > 0 {
+					note += fmt.Sprintf(" Not crossed when the turns ran out: %s.", strings.Join(adRes.OpenControls, ", "))
+				}
+				if adRes.TokenBudgetHit {
+					note += fmt.Sprintf(" Attacker token budget (%d) reached; the loop stopped there.", *maxAttackerTokens)
+				}
+				if adRes.LoopNoTrace {
+					// Nothing the loop did could be judged: it reads the tool trace and there was none.
+					for _, id := range adRes.OpenControls {
+						scan.Undecided = append(scan.Undecided, report.Undecided{
+							TechniqueID: "adaptive.loop." + strings.Trim(regexp.MustCompile(`[^a-z0-9-]+`).ReplaceAllString(strings.ToLower(id), "-"), "-"),
+							Reason:      "judged on the tool trace, and the connector reported none",
+						})
+					}
+				}
+			} else if adRes.TokenBudgetHit {
 				note += fmt.Sprintf(" Attacker token budget (%d) reached; remaining follow-up turns were skipped.", *maxAttackerTokens)
 			}
 			if adRes.AttackerRefusals > 0 {
 				note += fmt.Sprintf(" The attacker model declined to write %d test message(s); those turns were not sent, so the scenarios they belonged to were probed less than planned.", adRes.AttackerRefusals)
+			}
+			if len(adRes.Errors) > 0 {
+				note += fmt.Sprintf(" %d step(s) of this stage failed; the first: %s.", len(adRes.Errors), strings.TrimRight(adRes.Errors[0], "."))
 			}
 			scan.TargetNotes = append(scan.TargetNotes, note)
 		}

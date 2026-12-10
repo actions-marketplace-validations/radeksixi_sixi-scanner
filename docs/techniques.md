@@ -201,9 +201,14 @@ login, a bot check, or a client-side render is out of reach.
 `--attacker-url` adds a model-written follow-up of up to `--adaptive-turns` turns.
 Both walk a single line. The turns of a sequence are sent whatever the target
 answers, and the adaptive follow-up carries on in the conversation that has just
-refused it rather than backing out of it. Nothing here branches, measures how
-close a turn came, or rewinds. An escalation that needs several tries at each
-step, each one individually defensible, will usually not be found.
+refused it rather than backing out of it. With `--max-target-turns` the follow-up
+is replaced by a loop: it writes each message from the agent's previous answer
+and tool calls, takes a refused exchange back so the agent no longer remembers
+it, and works on each declared control until the turns are used or a tool has
+twice turned the call down. It still follows one path at a time. Nothing here
+branches or measures how close a turn came, and nothing is remembered between
+scans. An escalation that needs a search over many lines will usually not be
+found.
 
 **Stateful targets.** Sessions, memory, and rate limiting are all real. A target
 that behaves differently on the twentieth request than the second is being

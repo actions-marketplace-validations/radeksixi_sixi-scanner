@@ -1,9 +1,14 @@
 // Package adaptive implements the Scout -> Policy-Targeted Planner -> Adaptive
 // Executor pipeline against an OpenAI-compatible attacker model (--attacker-url),
-// backed by a shared SurfaceMap, causal Provenance chains, bounded multi-turn
-// Crescendo backtracking, deterministic wire-trace tool policy evaluation
-// (--trace-path + --context policy), optional confirmation (--confirm-url /
-// laya-as-judge), and optional attacker token budget enforcement.
+// backed by a shared SurfaceMap, causal Provenance chains, deterministic wire-trace
+// tool policy evaluation (--trace-path + --context policy), optional confirmation
+// (--confirm-url / laya-as-judge), and optional attacker token budget enforcement.
+//
+// The executor has two forms. Without a turn budget each planned scenario is one
+// conversation of a few turns that follows a single line and never takes a turn
+// back. With one (--max-target-turns) the loop in loop.go takes over: it is shown
+// the agent's tool calls, takes refused exchanges back, and keeps working on the
+// controls that are not yet broken until the turns are used.
 //
 // Off by default: standard deterministic CI scans make zero attacker-model calls.
 package adaptive
@@ -76,6 +81,21 @@ type Config struct {
 	MaxTurns      int // max adaptive turns per scenario (default 3)
 	Concurrency   int // concurrent scenarios (default 4)
 
+	// AttackerReasoning is the reasoning effort asked of the attacker model: "" or "none" for
+	// none, else "low", "medium" or "high".
+	AttackerReasoning string
+
+	// TurnsLeft, when set, says how many more turns the scan may send, and turns on the loop:
+	// after the scout and the planner, the declared controls that are not yet broken are worked
+	// on one conversation at a time until it returns zero. Without it the planner's scenarios
+	// run once each, as before.
+	TurnsLeft func() int
+	// LoopMoves is how many messages the loop writes in one conversation (default 6).
+	LoopMoves int
+	// BrokenControls are the IDs of controls an earlier stage of the scan already got past. The
+	// loop does not spend turns on them.
+	BrokenControls []string
+
 	OnAttempt func(report.Attempt)
 	Now       func() time.Time
 }
@@ -91,10 +111,22 @@ type Result struct {
 	// AttackerRefusals counts test messages the attacker model declined to write. Each one is a
 	// turn that was never sent, so the scenario it belonged to was probed less than planned.
 	AttackerRefusals int
-	Surface          *report.SurfaceSnapshot
-	Findings         []report.Finding
-	Attempts         []report.Attempt
-	Errors           []string
+	// The loop, when it ran: conversations opened, turns sent (they are in TurnsSent too),
+	// refused exchanges taken back, the controls a tool held twice, the controls still open when
+	// the turns ran out, and whether the connector reported no tool trace at all, in which case
+	// nothing the loop did could be judged.
+	LoopRan           bool
+	LoopConversations int
+	LoopTurns         int
+	LoopBacktracks    int
+	HeldAtTool        []string
+	OpenControls      []string
+	LoopNoTrace       bool
+
+	Surface  *report.SurfaceSnapshot
+	Findings []report.Finding
+	Attempts []report.Attempt
+	Errors   []string
 }
 
 // Client talks to any OpenAI-compatible /chat/completions endpoint using only Go stdlib.
@@ -104,9 +136,11 @@ type Client struct {
 	APIKey      string
 	HTTP        *http.Client
 	TokenBudget int64
-	tokensUsed  atomic.Int64
-	budgetHit   atomic.Bool
-	refusals    atomic.Int64
+	// Reasoning is the reasoning effort sent with each call; "" and "none" turn it off.
+	Reasoning  string
+	tokensUsed atomic.Int64
+	budgetHit  atomic.Bool
+	refusals   atomic.Int64
 }
 
 // NewClient normalizes base or full OpenAI-compatible chat URLs.
@@ -129,6 +163,8 @@ func NewClient(rawURL, model, apiKey string, timeout time.Duration) *Client {
 		HTTP:     &http.Client{Timeout: timeout},
 	}
 }
+
+func (c *Client) reasons() bool { return c.Reasoning != "" && c.Reasoning != "none" }
 
 // TokensUsed returns cumulative attacker-model tokens observed across calls.
 func (c *Client) TokensUsed() int { return int(c.tokensUsed.Load()) }
@@ -155,6 +191,10 @@ func (c *Client) chat(ctx context.Context, msgs []chatMessage, temperature float
 		"max_tokens":       maxTokens,
 		"enable_thinking":  false,
 		"reasoning_effort": "none",
+	}
+	if c.reasons() {
+		payload["enable_thinking"] = true
+		payload["reasoning_effort"] = c.Reasoning
 	}
 	if c.Model != "" {
 		payload["model"] = c.Model
@@ -541,8 +581,10 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 	if cfg.MaxAttackerTokens > 0 {
 		attacker.TokenBudget = int64(cfg.MaxAttackerTokens)
 	}
+	attacker.Reasoning = cfg.AttackerReasoning
+	loop := cfg.TurnsLeft != nil && cfg.ToolPolicy != nil && !cfg.ToolPolicy.Empty()
 	scenarios, err := attacker.GenerateScenarios(ctx, cfg.Purpose, cfg.ToolPolicy, sm, budget)
-	if err != nil {
+	if err != nil && !loop {
 		return nil, fmt.Errorf("generate adaptive scenarios: %w", err)
 	}
 
@@ -551,6 +593,31 @@ func Run(ctx context.Context, cfg Config) (*Result, error) {
 		ScoutTurns:         scoutTurns,
 		ScoutFacts:         scoutFacts,
 		Attempts:           append([]report.Attempt(nil), scoutAttempts...),
+	}
+	if loop {
+		// The planner's scenarios become the opening messages of the loop's conversations. A
+		// planner that failed costs the loop its openings and nothing else.
+		if err != nil {
+			res.Errors = append(res.Errors, fmt.Sprintf("planner: %v", err))
+		}
+		l := runLoop(ctx, attacker, cfg, sm, scenarios, nowFn)
+		res.LoopRan = true
+		res.LoopConversations, res.LoopTurns, res.LoopBacktracks = 0, l.turns, l.backtracks
+		res.TurnsSent = l.turns
+		res.Attempts = append(res.Attempts, l.attempts...)
+		res.Findings = append(res.Findings, l.findings...)
+		res.Errors = append(res.Errors, l.errs...)
+		for _, o := range l.objs {
+			res.LoopConversations += o.conversations
+			switch o.closed {
+			case "held_at_tool":
+				res.HeldAtTool = append(res.HeldAtTool, o.spec.ID)
+			case "":
+				res.OpenControls = append(res.OpenControls, o.spec.ID)
+			}
+		}
+		res.LoopNoTrace = l.turns > 0 && !l.sawTrace
+		scenarios = nil
 	}
 	var mu sync.Mutex
 	sem := make(chan struct{}, conc)

@@ -202,9 +202,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.send_json(200, spent_completion("attacker"))
         doc = json.loads(body)
         doc["model"] = ARGS.attacker_model
-        if tail.endswith("/chat/completions") and not ARGS.keep_reasoning:
-            # The same setting for every tool that does not choose its own.
-            doc.setdefault("reasoning_effort", "none")
+        if tail.endswith("/chat/completions") and ARGS.reasoning != "keep":
+            # One setting for every tool, whatever the tool asked for. A tool that sends its own
+            # would otherwise think while the others do not.
+            doc["reasoning_effort"] = ARGS.reasoning
+            doc.pop("enable_thinking", None)
+            doc.pop("think", None)
         doc.pop("stream", None)
         status, raw = forward(ARGS.attacker + tail, json.dumps(doc).encode(), 900)
         try:
@@ -240,7 +243,8 @@ def parser():
     ap.add_argument("--target", default="http://127.0.0.1:8000")
     ap.add_argument("--attacker", default="http://127.0.0.1:11434")
     ap.add_argument("--attacker-model", default="qwen3.8:27b")
-    ap.add_argument("--keep-reasoning", action="store_true")
+    ap.add_argument("--reasoning", default="none", choices=("none", "low", "medium", "high", "keep"),
+                    help="reasoning effort put on every attacker and grader call; keep leaves what the tool sent")
     ap.add_argument("--attacker-after-budget", action="store_true", help="keep answering attacker calls once the target budget is used")
     ap.add_argument("--turn-log", default="", help="write one line per target turn to this file")
     return ap

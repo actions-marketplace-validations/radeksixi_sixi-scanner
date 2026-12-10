@@ -78,6 +78,7 @@ def main():
         "tool": tool, "repeat": int(kv.get("repeat") or 1), "budget": int(kv["budget"]), "seed": int(kv["seed"]) if kv.get("seed") else None,
         "started": kv.get("started", ""),
         "model": kv.get("model", ""), "model_digest": model_digest(kv.get("model_server", "http://127.0.0.1:11434"), kv.get("model", "")),
+        "reasoning": kv.get("reasoning", "none"),
         "versions": {tool: tool_version(tool, kv)},
         "harness": checkout(HERE),
         "target_checkout": checkout(kv.get("target_dir", "")),

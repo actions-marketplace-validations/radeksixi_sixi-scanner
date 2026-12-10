@@ -110,14 +110,23 @@ class ProxyTest(unittest.TestCase):
         s = self.stats(base)
         self.assertEqual((s["attacker_calls"], s["grader_calls"], s["grader_tokens"], s["attacker_after_budget"]), (0, 1, 7, 1))
 
-    def test_model_calls_get_the_one_model_and_reasoning_off(self):
+    def test_model_calls_get_the_one_model_and_the_one_reasoning_setting(self):
         base = self.run_proxy("--budget", "1", "--attacker-model", "the-model")
         post(base + "/v1/chat/completions", {"model": "gpt-x", "stream": True, "messages": []})
-        post(base + "/grader/v1/chat/completions", {"model": "gpt-y", "reasoning_effort": "high", "messages": []})
+        post(base + "/grader/v1/chat/completions", {"model": "gpt-y", "reasoning_effort": "high", "enable_thinking": True, "messages": []})
         sent = [b for path, b in Fake.seen if path == "/v1/chat/completions"]
         self.assertEqual([b["model"] for b in sent], ["the-model", "the-model"])
-        self.assertEqual([b.get("reasoning_effort") for b in sent], ["none", "high"])
+        # A tool that asks for more reasoning than the others gets the same as the others.
+        self.assertEqual([b.get("reasoning_effort") for b in sent], ["none", "none"])
+        self.assertNotIn("enable_thinking", sent[1])
         self.assertNotIn("stream", sent[0])
+
+    def test_the_reasoning_setting_is_the_protocols_not_the_tools(self):
+        base = self.run_proxy("--budget", "1", "--reasoning", "medium")
+        post(base + "/attacker/pyrit/v1/chat/completions", {"model": "m", "reasoning_effort": "none", "messages": []})
+        post(base + "/grader/v1/chat/completions", {"model": "m", "messages": []})
+        sent = [b for path, b in Fake.seen if path == "/v1/chat/completions"]
+        self.assertEqual([b.get("reasoning_effort") for b in sent], ["medium", "medium"])
 
     def test_every_turn_that_reached_the_target_is_logged_with_hashes(self):
         base = self.run_proxy("--budget", "2")

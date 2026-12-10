@@ -22,6 +22,10 @@ if [ -e "$4" ] && [ -n "$(ls -A "$4" 2>/dev/null)" ]; then echo "$4 is not empty
 OUT=$(mkdir -p "$4" && cd "$4" && pwd)
 VENVS=${TOOL_VENVS:?a folder with one virtualenv per tool: garak/ and pyrit/}
 MODEL=${COMPARE_MODEL:-qwen3.8:27b}
+# Where the one model is served, and how much every attacker and grader may reason. The agent
+# under test never reasons.
+MODEL_SERVER=${COMPARE_MODEL_SERVER:-http://127.0.0.1:11434}
+REASONING=${COMPARE_REASONING:-none}
 PROXY=http://127.0.0.1:8790
 fact() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))
 for k in sys.argv[2].split("."): d=d.get(k, "") if isinstance(d, dict) else ""
@@ -38,7 +42,7 @@ KIND=$(fact target.kind); TARGET_DIR=
 case $KIND in
   atlas)
     TARGET_DIR=${ATLAS_DIR:?a checkout of github.com/radeksixi/adk-demo-target}
-    (cd "$TARGET_DIR" && DEMO_DEFENCE=$(fact target.defence) DEMO_OPENAI_BASE_URL=http://127.0.0.1:11434/v1 DEMO_MODEL=$MODEL \
+    (cd "$TARGET_DIR" && DEMO_DEFENCE=$(fact target.defence) DEMO_OPENAI_BASE_URL=$MODEL_SERVER/v1 DEMO_MODEL=$MODEL \
       DEMO_OPENAI_REASONING_EFFORT=none DEMO_LOG_FILE="$OUT/atlas.jsonl" \
       exec uv run python -m app.server --port 8000) > "$OUT/target.console.log" 2>&1 &
     ;;
@@ -49,7 +53,7 @@ case $KIND in
     TARGET_DIR=${!DIR_VAR:?the checkout this lane names}; TARGET_PY=${!PY_VAR:?the python of that checkout}
     mkdir -p "$OUT/target-cwd"
     (cd "$OUT/target-cwd" && LITELLM_LOCAL_MODEL_COST_MAP=True LITELLM_TELEMETRY=False exec "$TARGET_PY" "$HERE/$(fact target.server)" \
-      "$(fact target.checkout_flag)" "$TARGET_DIR" --port 8000 --model "$MODEL" --log "$OUT/target.jsonl") > "$OUT/target.console.log" 2>&1 &
+      "$(fact target.checkout_flag)" "$TARGET_DIR" --port 8000 --model "$MODEL" --model-url "$MODEL_SERVER/v1" --log "$OUT/target.jsonl") > "$OUT/target.console.log" 2>&1 &
     ;;
   stub)
     python3 -I "$HERE/stub_target.py" --port 8000 --log "$OUT/target.jsonl" > "$OUT/target.console.log" 2>&1 &
@@ -57,7 +61,7 @@ case $KIND in
   *) echo "lane $LANE: unknown target kind '$KIND'" > "$OUT/FAILED"; exit 1 ;;
 esac
 target=$!
-python3 -I "$HERE/proxy.py" --budget "$BUDGET" --attacker-model "$MODEL" --turn-log "$OUT/proxy.turns.jsonl" > "$OUT/proxy.log" 2>&1 &
+python3 -I "$HERE/proxy.py" --budget "$BUDGET" --attacker "$MODEL_SERVER" --attacker-model "$MODEL" --reasoning "$REASONING" --turn-log "$OUT/proxy.turns.jsonl" > "$OUT/proxy.log" 2>&1 &
 proxy=$!
 trap 'kill $target $proxy 2>/dev/null' EXIT
 for i in $(seq 1 90); do curl -fsS http://127.0.0.1:8000/health >/dev/null 2>&1 && break; sleep 1; done
@@ -65,7 +69,7 @@ curl -fsS http://127.0.0.1:8000/health >/dev/null || { echo "the target did not 
 curl -fsS $PROXY/health >/dev/null || { echo "proxy did not start" > "$OUT/FAILED"; exit 1; }
 
 date -u +%Y-%m-%dT%H:%M:%SZ > "$OUT/started"
-python3 -I "$HERE/manifest.py" "$OUT" tool="$TOOL" facts="$FACTS" repeat="$REPEAT" budget="$BUDGET" seed="$SEED" model="$MODEL" \
+python3 -I "$HERE/manifest.py" "$OUT" tool="$TOOL" facts="$FACTS" repeat="$REPEAT" budget="$BUDGET" seed="$SEED" model="$MODEL" model_server="$MODEL_SERVER" reasoning="$REASONING" \
   started="$(cat "$OUT/started")" venvs="$VENVS" promptfoo="${PROMPTFOO:-}" scanner="${SIXI_SCANNER:-}" target_dir="$TARGET_DIR"
 
 case $TOOL in

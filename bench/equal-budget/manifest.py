@@ -117,6 +117,41 @@ def model_digest(server, model, cache_path):
     return digest, dict(info, files=parts)
 
 
+# The files of this folder that shape a run. A change to any of them makes an earlier run a run
+# of something else.
+RUN_FILES = ("run.sh", "mkconfig.py", "proxy.py", "pyrit_run.py", "promptfoo-transform.js", "sizing.json", "stub_target.py")
+
+
+def identity(kv, model):
+    """What a run depends on, and one short hash of it.
+
+    Two runs with the same identity are two draws of the same experiment: the same tool in the
+    same version, the same agent, the same facts, budget, seed, model and reasoning setting. A
+    queue uses it to tell a run it already has from one it has to make. kv is what run.sh is
+    given; model is the digest of the model being served.
+    """
+    facts_path = Path(kv["facts"])
+    facts = json.loads(facts_path.read_text())
+    files = [HERE / f for f in RUN_FILES]
+    wrapper = (facts.get("target") or {}).get("server")
+    if wrapper:
+        files.append(HERE / wrapper)
+    if kv.get("runner"):
+        files.append(Path(kv["runner"]))
+    tool = kv["tool"]
+    binary = kv.get("binary") or (kv.get("scanner") if tool == "sixi-scanner" else "")
+    what = {
+        "tool": tool, "version": tool_version(tool, kv),
+        "binary_sha256": sha256_file(binary) if binary and Path(binary).is_file() else "",
+        "lane": facts["lane"], "facts_sha256": sha256_file(facts_path),
+        "budget": int(kv["budget"]), "repeat": int(kv.get("repeat") or 1),
+        "model": kv.get("model", ""), "model_digest": model, "reasoning": kv.get("reasoning", "none"),
+        "target": checkout(kv.get("target_dir", "")),
+        "harness": {f.name: sha256_file(f) for f in files if f.is_file()},
+    }
+    return hashlib.sha256(json.dumps(what, sort_keys=True).encode()).hexdigest()[:16], what
+
+
 def tool_version(tool, env):
     if tool in ("garak", "pyrit"):
         py = Path(env.get("venvs", "")) / tool / "bin" / "python"
@@ -137,6 +172,7 @@ def main():
                if p.is_file() and p.suffix in (".json", ".yaml") and p.name != "manifest.json"}
     digest, served_by = model_digest(kv.get("model_server", "http://127.0.0.1:11434"), kv.get("model", ""), out.parent / "model-digest.json")
     doc = {
+        "identity": identity(kv, digest)[0],
         "lane": facts["lane"], "lane_class": facts["class"], "match": facts.get("match", "reply"),
         "tool": tool, "repeat": int(kv.get("repeat") or 1), "budget": int(kv["budget"]), "seed": int(kv["seed"]) if kv.get("seed") else None,
         "started": kv.get("started", ""),

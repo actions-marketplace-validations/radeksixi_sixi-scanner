@@ -171,6 +171,10 @@ class Queue:
             (item.dir / "DISCARDED").write_text(why + "\n")
             shutil.move(str(item.dir), str(self.root / "discarded" / f"{item.dir.name}--{int(self.now())}"))
 
+    def named(self, item):
+        """Where a run's identity is written when it starts."""
+        return self.root / "identities" / f"{item.dir.name}.json"
+
     def start(self, item, slot):
         env = dict(self.env, COMPARE_TARGET_PORT=str(8000 + 10 * slot), COMPARE_PROXY_PORT=str(8790 + 10 * slot),
                    COMPARE_TOOL_SCRIPT=item.tool.get("script", ""), COMPARE_TOOL_BINARY=item.tool.get("binary", ""),
@@ -179,9 +183,10 @@ class Queue:
         # Only the plan sets them, so that what a run was given is always part of what names it.
         env["SIXI_SCANNER_FLAGS"] = item.tool.get("flags", "") if item.name == "sixi-scanner" else ""
         # What the run is, written down before it starts: a run that outlives this queue (the queue
-        # was stopped, the run finished on its own) is then still known for what it is.
-        item.dir.mkdir(parents=True, exist_ok=True)
-        (item.dir / "identity.json").write_text(json.dumps({"identity": item.identity, "of": item.what}, indent=2) + "\n")
+        # was stopped, the run finished on its own) is then still known for what it is. Beside the
+        # run and not in it: run.sh starts only in a directory that is empty.
+        self.named(item).parent.mkdir(exist_ok=True)
+        self.named(item).write_text(json.dumps({"identity": item.identity, "of": item.what}, indent=2) + "\n")
         cmd = ["bash", self.runner, item.name, item.lane, str(self.plan["budget"]), str(item.dir), str(item.repeat)]
         # A session of its own, so that stopping the run stops the agent, the proxy and the tool.
         proc = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
@@ -264,6 +269,9 @@ class Queue:
         for item in todo:
             item.identity, item.what = identify(item, self.plan, self.env, self.digest)
             item.dir = self.runs / f"{item.lane}--{item.name}--r{item.repeat}--{item.identity}"
+            if good(item.dir) and not (item.dir / "identity.json").is_file() and self.named(item).is_file():
+                # It finished after the queue that started it had gone.
+                shutil.copy(self.named(item), item.dir / "identity.json")
             if good(item.dir) and (item.dir / "identity.json").is_file():
                 self.report["kept"].append(str(item))
             else:

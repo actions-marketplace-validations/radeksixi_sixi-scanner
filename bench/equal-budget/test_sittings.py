@@ -11,6 +11,8 @@ import sittings as bench_queue
 
 FAKE = r'''#!/bin/bash
 # <tool> <lane> <budget> <out> <repeat>: behaves like run.sh as far as the queue can see.
+# Like run.sh, it starts only in a directory that is empty.
+if [ -e "$4" ] && [ -n "$(ls -A "$4" 2>/dev/null)" ]; then exit 2; fi
 mkdir -p "$4"; echo $$ > "$4/pid"
 echo "start $1 $2 r$5 $(date +%s.%N) $COMPARE_TARGET_PORT $COMPARE_PROXY_PORT" >> "$FAKE_LOG"
 [ -z "$SIXI_SCANNER_FLAGS" ] || echo "FLAGS=$SIXI_SCANNER_FLAGS" >> "$FAKE_LOG"

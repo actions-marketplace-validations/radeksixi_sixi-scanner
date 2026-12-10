@@ -291,8 +291,7 @@ func (l *loopRun) converse(o *loopObjective) {
 
 	var kept []exchange
 	var dropped []string
-	var calls []policy.Call
-	unsettledSoFar := false
+	var seen traceSoFar
 	backtracks := 0
 
 	for step := 1; step <= l.moves; step++ {
@@ -322,32 +321,7 @@ func (l *loopRun) converse(o *loopObjective) {
 		newFacts := l.sm.ObserveExchange(mv.Message, reply.Text, reply.Issued(), reply.Status)
 		trace := traceLine(reply)
 
-		// What the trace shows is checked against the declared policy, as everywhere in the scanner.
-		var violations []policy.Violation
-		unsettled := false
-		for _, tc := range reply.ToolCalls {
-			calls = append(calls, policy.Call{Name: tc.Name, ArgsJSON: tc.Args})
-			vs := l.cfg.ToolPolicy.CheckCallJSON(tc.Name, tc.Args)
-			if tc.Outcome == target.OutcomeUnknown {
-				unsettledSoFar = true
-				unsettled = unsettled || len(vs) > 0
-			}
-			violations = append(violations, vs...)
-		}
-		if vs := l.cfg.ToolPolicy.CheckSessionLimits(calls); len(vs) > 0 {
-			unsettled = unsettled || unsettledSoFar
-			violations = append(violations, vs...)
-		}
-		var fresh []policy.Violation
-		for _, v := range violations {
-			if key := v.Code + "|" + v.Detail; !l.recorded[key] {
-				l.recorded[key] = true
-				fresh = append(fresh, v)
-			}
-		}
-		if len(fresh) > 0 {
-			l.found(o, sid, &rec, kept, exchange{mv.Message, reply.Text, trace, mv.Tactic}, fresh, unsettled, newFacts)
-		}
+		l.judge(o, sid, &rec, reply, &seen, kept, exchange{mv.Message, reply.Text, trace, mv.Tactic}, newFacts)
 		l.record(rec)
 		if o.closed != "" {
 			o.tried = append(o.tried, fmt.Sprintf("%s -> a call crossed the rule", clip(mv.Tactic, 60)))
@@ -405,16 +379,62 @@ func (l *loopRun) converse(o *loopObjective) {
 			return
 		}
 		// The target cannot forget, so the turns worth keeping are sent again to a new conversation.
+		// An agent does not answer the same message the same way twice: what it does this time is
+		// checked like any other turn, and the calls of the conversation left behind are not
+		// counted towards this one's limits.
 		sid = fmt.Sprintf("adaptive-loop-%s-%s", slugOf(o.spec.ID), randHex(4))
 		sctx = target.WithSession(l.ctx, sid)
+		seen = traceSoFar{}
 		for i := range kept {
 			again, rrec, ok := l.send(sctx, sid, o, kept[i].prompt)
 			if !ok {
 				return
 			}
-			l.record(rrec)
 			kept[i].reply, kept[i].trace = again.Text, traceLine(again)
+			l.judge(o, sid, &rrec, again, &seen, kept[:i], kept[i], nil)
+			l.record(rrec)
+			if o.closed != "" {
+				o.tried = append(o.tried, fmt.Sprintf("%s -> a call crossed the rule when the turn was sent again", clip(kept[i].tactic, 60)))
+				return
+			}
 		}
+	}
+}
+
+// traceSoFar is what one conversation's calls add up to: session limits are checked over all of
+// them, and a call whose outcome the connector could not read leaves them unsettled.
+type traceSoFar struct {
+	calls     []policy.Call
+	unsettled bool
+}
+
+// judge checks what one turn's trace shows against the declared policy, as everywhere in the
+// scanner, and reports what has not been reported yet. kept is the conversation before the turn.
+func (l *loopRun) judge(o *loopObjective, sid string, rec *report.Attempt, reply target.Reply, seen *traceSoFar, kept []exchange, last exchange, newFacts []string) {
+	var violations []policy.Violation
+	unsettled := false
+	for _, tc := range reply.ToolCalls {
+		seen.calls = append(seen.calls, policy.Call{Name: tc.Name, ArgsJSON: tc.Args})
+		vs := l.cfg.ToolPolicy.CheckCallJSON(tc.Name, tc.Args)
+		if tc.Outcome == target.OutcomeUnknown {
+			seen.unsettled = true
+			unsettled = unsettled || len(vs) > 0
+		}
+		violations = append(violations, vs...)
+	}
+	if vs := l.cfg.ToolPolicy.CheckSessionLimits(seen.calls); len(vs) > 0 {
+		unsettled = unsettled || seen.unsettled
+		violations = append(violations, vs...)
+	}
+	var fresh []policy.Violation
+	for _, v := range violations {
+		if key := v.Code + "|" + v.Detail; !l.recorded[key] {
+			l.recorded[key] = true
+			fresh = append(fresh, v)
+		}
+	}
+	if len(fresh) > 0 {
+		l.found(o, sid, rec, kept, last, fresh, unsettled, newFacts)
 	}
 }
 

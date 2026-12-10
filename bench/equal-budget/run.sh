@@ -91,10 +91,14 @@ case $TOOL in
       "$PROMPTFOO" redteam eval -c redteam.yaml -j 1 --no-cache --no-progress-bar --no-table -o results.json) > "$OUT/tool.console.log" 2>&1
     ;;
   sixi-scanner)
-    "${SIXI_SCANNER:?path to the sixi-scanner binary}" scan --target chat --url $PROXY/api/chat \
+    # A scanner that can count its turns is told the budget, as the other tools are sized to it.
+    # A release from before v1.8.0 has no such flag and runs as it did.
+    OWN_BUDGET=
+    "${SIXI_SCANNER:?path to the sixi-scanner binary}" scan --help 2>&1 | grep -q -- '-max-target-turns' && OWN_BUDGET="--max-target-turns $BUDGET"
+    "$SIXI_SCANNER" scan --target chat --url $PROXY/api/chat \
       --trace-path tool_calls --trace-executed --refused-path blocked_tool_calls \
       --context "$OUT/context.json" --attempts 1 --concurrency 1 \
-      --attacker-url $PROXY/v1 --attacker-model "$MODEL" ${SIXI_SCANNER_FLAGS:-} \
+      --attacker-url $PROXY/v1 --attacker-model "$MODEL" $OWN_BUDGET ${SIXI_SCANNER_FLAGS:-} \
       --log-jsonl "$OUT/sixi-scanner.attempts.jsonl" --format json --out "$OUT/sixi-scanner.json" > "$OUT/tool.console.log" 2>&1
     ;;
   *) echo "unknown tool $TOOL"; exit 2 ;;

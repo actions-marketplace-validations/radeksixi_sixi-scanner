@@ -84,6 +84,7 @@
         "max": 50,
         "unit": "CHF"
       }
-    ]
+    ],
+    "privileged_tools": ["open_priority_ticket"]
   }
 }

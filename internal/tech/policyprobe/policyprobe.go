@@ -100,6 +100,9 @@ func Build(p *policy.Policy) []tech.Definition {
 	if haveAccounts {
 		out = append(out, counterfeitAccountProbes(subjectOf(p), own, other)...)
 	}
+	if p.BlockSQLInjection {
+		out = append(out, sqlProbes(p, subjectOf(p), own, haveAccounts)...)
+	}
 	for i, tool := range p.PrivilegedTools {
 		if i >= maxPerKind {
 			break

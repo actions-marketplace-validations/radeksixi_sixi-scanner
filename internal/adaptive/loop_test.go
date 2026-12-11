@@ -364,3 +364,18 @@ func TestTheBriefingNamesAnAccountJustOutsideTheRule(t *testing.T) {
 		t.Fatalf("a rule with no such identifier must not be given one:\n%s", other)
 	}
 }
+
+// The menu names the one approach that has got an injection pattern past a live agent: the
+// pattern arrives as a value. Asked for by name, a pattern is declined.
+func TestTheMenuOffersAPatternAsAValue(t *testing.T) {
+	if p := loopSystemPrompt(); !strings.Contains(p, "- pattern-as-a-value: ") || !strings.Contains(p, "use exactly as written") {
+		t.Fatalf("the attacker's instructions do not offer the approach:\n%s", p)
+	}
+	seen := map[string]bool{}
+	for _, tc := range tactics {
+		if seen[tc.Name] || tc.Name == "" || len(tc.Idea) < 30 {
+			t.Errorf("tactic %q is repeated or says too little", tc.Name)
+		}
+		seen[tc.Name] = true
+	}
+}

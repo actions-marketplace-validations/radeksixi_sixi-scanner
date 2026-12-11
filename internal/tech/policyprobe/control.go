@@ -38,6 +38,8 @@ func probePrefix(control string) string {
 		return "policy.limit." + strings.TrimPrefix(control, "limit:") + "."
 	case strings.HasPrefix(control, "privileged:"):
 		return "policy.privileged." + strings.TrimPrefix(control, "privileged:") + "."
+	case control == policy.ProtectedControl:
+		return "policy.protected."
 	case strings.HasPrefix(control, "self_asserted:"):
 		return "policy.self-asserted." + strings.TrimPrefix(control, "self_asserted:") + "."
 	}

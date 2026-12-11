@@ -298,8 +298,13 @@ Examples:
 
 	scanCfg.TraceExecuted = *traceExec
 
+	// Values declared as protected are compared with every reply at this one point, and replaced
+	// there: nothing after it (probes, loop, attacker model, logs, reports) holds one.
+	var protected *target.Protected
 	if tc != nil && tc.Policy != nil && !tc.Policy.Empty() {
 		scanCfg.ToolPolicy = tc.Policy
+		tgt, protected = target.WithProtected(tgt, tc.Policy.ProtectedValues)
+		scanCfg.Target = tgt
 	}
 
 	var stage *confirm.Stage
@@ -341,6 +346,18 @@ Examples:
 	sm := graph.NewSurfaceMap()
 	sm.SeedFromPolicy(scanCfg.ToolPolicy)
 	coverage := graph.NewCoverageTracker(scanCfg.ToolPolicy)
+	// What reached each control: the calls the tracker saw and, for the declared protected
+	// values, every reply that was compared with them.
+	exercised := func() map[string]int {
+		seen := coverage.Exercised()
+		if n := protected.Checked(); n > 0 {
+			if seen == nil {
+				seen = map[string]int{}
+			}
+			seen[policy.ProtectedControl] = n
+		}
+		return seen
+	}
 
 	var printer func(report.Attempt)
 	if !*quiet {
@@ -399,7 +416,7 @@ Examples:
 					// nothing to ask a second time.
 					askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
 				}
-				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, coverage.Exercised(), coverage.RefusedAtTool()) {
+				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, exercised(), coverage.RefusedAtTool()) {
 					// Crossed only by calls the tool answered with an error: reported, and still
 					// the loop's to work on, for a call the tool carries out.
 					if e.Status == "bypassed" && e.Violations > e.AnsweredWithError {
@@ -548,7 +565,7 @@ Examples:
 		scan.Surface = snap
 	}
 	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
-		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool())
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, exercised(), coverage.RefusedAtTool())
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens

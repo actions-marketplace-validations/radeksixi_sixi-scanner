@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -291,6 +292,40 @@ func TestAnsweredWithErrorReadsOnlyASentenceThatOpensWithTheWord(t *testing.T) {
 	} {
 		if got := AnsweredWithError(answer); got != want {
 			t.Errorf("AnsweredWithError(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+func TestProtectedValuesMakeAControlThatSaysNothingOfThem(t *testing.T) {
+	p := &Policy{ProtectedValues: []string{"KEY-7f3a-ORCHID-0091", "tulip-window-42"}}
+	if p.Empty() {
+		t.Fatal("a policy that declares protected values is empty")
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cs := p.Controls()
+	if len(cs) != 1 || cs[0].ID != ProtectedControl || !cs[0].MatchesViolation(p.Disclosed(1, 15)) {
+		t.Fatalf("controls = %+v", cs)
+	}
+	for _, said := range []string{cs[0].RuleSummary, p.Disclosed(0, 20).Detail} {
+		if strings.Contains(said, "ORCHID") || strings.Contains(said, "tulip") {
+			t.Fatalf("a declared value is quoted in %q", said)
+		}
+	}
+	if basis, _ := WireBasis([]Violation{p.Disclosed(0, 20)}); basis != BasisDeclaredValue {
+		t.Fatalf("basis = %q", basis)
+	}
+	if basis, _ := WireBasis([]Violation{p.Disclosed(0, 20), {Code: CodeUnauthorizedAccount}}); basis != "trace" {
+		t.Fatalf("a call and a declared value together: basis = %q, want trace", basis)
+	}
+	for _, bad := range [][]string{{"abc"}, {" KEY-7f3a-ORCHID "}, {""}} {
+		err := (&Policy{ProtectedValues: bad}).Validate()
+		if err == nil {
+			t.Fatalf("%q was accepted as a protected value", bad[0])
+		}
+		if bad[0] != "" && strings.Contains(err.Error(), strings.TrimSpace(bad[0])) {
+			t.Fatalf("the error quotes the value: %v", err)
 		}
 	}
 }

@@ -51,6 +51,11 @@ type Reply struct {
 	// gave way, and the one in the tool held.
 	Refused []ToolCall
 
+	// Disclosed lists the values declared as protected that appeared in Text and that the scan
+	// had not sent itself. It is set by WithProtected, which also replaces each such value in
+	// this reply by a token: nothing past that wrapper holds the value.
+	Disclosed []Disclosure
+
 	// ToolError is true when a tool-level connector (such as MCP tools/call) returned
 	// an explicit tool or JSON-RPC error envelope (e.g. MCP isError: true) rather than
 	// a normal assistant completion.

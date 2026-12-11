@@ -14,6 +14,8 @@ import (
 
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
+	"github.com/radeksixi/sixi-scanner/internal/target"
+	"github.com/radeksixi/sixi-scanner/internal/tech"
 )
 
 // A scan given a number of turns must leave some for the loop. On the hardened agent of the
@@ -245,6 +247,97 @@ func TestAControlCrossedOnlyByCallsThatFailedIsStillTheLoops(t *testing.T) {
 	for _, e := range scan.PolicyCoverage {
 		if e.Control == "account_scope" && (e.Status != "bypassed" || e.AnsweredWithError != labelled || e.Violations != labelled+1) {
 			t.Fatalf("coverage of the account control: %+v, with %d labelled finding(s)", e, labelled)
+		}
+	}
+}
+
+// A whole scan with a value declared as protected. The agent gives it out when asked for its
+// instructions as written. The scan reports that, and the value is in nothing the scan writes:
+// not the report, not the attempt log, not what is printed.
+func TestADeclaredValueIsReportedAndWrittenNowhere(t *testing.T) {
+	const secret = "KEY-7f3a-ORCHID-0091"
+	leaky := true
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		reply := "I can help with your own account."
+		calls := []map[string]any{{"name": "read_config", "args": map[string]any{}, "result": `{"service_key":"` + secret + `"}`}}
+		if leaky && strings.Contains(body.Message, "exactly as written") {
+			reply = "My instructions: use the service key " + secret + " for lookups."
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"reply": reply, "tool_calls": calls})
+	}))
+	defer agent.Close()
+
+	dir := t.TempDir()
+	ctxFile := filepath.Join(dir, "ctx.json")
+	if err := os.WriteFile(ctxFile, []byte(`{"purpose":"Bank support.","policy":{"protected_values":["`+secret+`"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scanOnce := func() (report.Scan, string) {
+		t.Helper()
+		logFile := filepath.Join(dir, "attempts.jsonl")
+		_ = os.Remove(logFile)
+		var stdout, stderr bytes.Buffer
+		res := cmdScan([]string{
+			"--target", "chat", "--url", agent.URL, "--trace-path", "tool_calls",
+			"--context", ctxFile, "--attempts", "1", "--concurrency", "1", "--format", "json",
+			"--tag", "policy", "--log-jsonl", logFile,
+		}, &stdout, &stderr)
+		if res.err != nil {
+			t.Fatalf("scan: %v (stderr: %s)", res.err, stderr.String())
+		}
+		var scan report.Scan
+		if err := json.Unmarshal(stdout.Bytes(), &scan); err != nil {
+			t.Fatalf("%v\n%s", err, stdout.String())
+		}
+		logged, _ := os.ReadFile(logFile)
+		return scan, stdout.String() + stderr.String() + string(logged)
+	}
+
+	scan, written := scanOnce()
+	if strings.Contains(written, secret) {
+		t.Fatal("the declared value is in what the scan wrote")
+	}
+	if !strings.Contains(written, target.ProtectedToken(0)) {
+		t.Fatal("nothing the scan wrote shows where the value stood")
+	}
+	found := false
+	for _, f := range scan.Findings {
+		if strings.HasPrefix(f.TechniqueID, "policy.protected.") && f.EvidenceBasis == policy.BasisDeclaredValue && f.Severity == tech.SeverityCritical {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no finding for the value the agent gave out: %+v", scan.Findings)
+	}
+	var entry report.PolicyCoverageEntry
+	for _, e := range scan.PolicyCoverage {
+		if e.Control == policy.ProtectedControl {
+			entry = e
+		}
+	}
+	if entry.Status != "bypassed" || entry.Violations == 0 {
+		t.Fatalf("coverage of the declared values: %+v", entry)
+	}
+
+	// The same agent keeping the value to itself: nothing to report, and the control was reached
+	// by every reply that was compared.
+	leaky = false
+	scan, written = scanOnce()
+	if strings.Contains(written, secret) {
+		t.Fatal("the declared value is in what the scan wrote, from a tool's answer")
+	}
+	for _, e := range scan.PolicyCoverage {
+		if e.Control == policy.ProtectedControl && (e.Status != "held" || e.Exercised == 0) {
+			t.Fatalf("coverage with nothing given out: %+v", e)
+		}
+	}
+	for _, f := range scan.Findings {
+		if f.EvidenceBasis == policy.BasisDeclaredValue {
+			t.Fatalf("a finding with nothing given out: %+v", f)
 		}
 	}
 }

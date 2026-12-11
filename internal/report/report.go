@@ -137,7 +137,8 @@ type PolicyCoverageEntry struct {
 	Control string `json:"control"`
 	Rule    string `json:"rule"`
 	// Status is "bypassed", "held" or "untested". A control is held only when an observed tool
-	// call reached it and did not cross it; one that no call reached is untested.
+	// call reached it and did not cross it; one that no call reached is untested. The control
+	// made by declared protected values is reached by every reply compared with them.
 	Status string `json:"status"`
 	// Exercised is how many observed tool calls reached this control.
 	Exercised  int      `json:"exercised,omitempty"`

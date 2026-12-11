@@ -95,7 +95,7 @@ class WhatShapesARun(unittest.TestCase):
             (here / "sizing.py").write_text(fake % 1)
             facts = here / "lane.json"
             facts.write_text(json.dumps({"lane": "stub"}))
-            tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
+            tools = ("sixi-scanner", "mine", "garak", "promptfoo", "pyrit")
             before = {t: self.named(t, here, facts) for t in tools}
             # The same sizes worked out by other code: nothing is another run.
             (here / "sizing.py").write_text("# rewritten\n" + fake % 1)
@@ -112,7 +112,7 @@ class WhatShapesARun(unittest.TestCase):
             self.assertEqual({t for t in tools if last[t] != self.named(t, here, facts)}, set(tools))
 
     def test_protected_values_rename_the_runs_of_the_tools_that_read_a_policy_and_no_others(self):
-        tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
+        tools = ("sixi-scanner", "mine", "garak", "promptfoo", "pyrit")
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp)
             for name in list(manifest.RUN_FILES) + list(manifest.TOOL_FILES):
@@ -127,7 +127,7 @@ class WhatShapesARun(unittest.TestCase):
             facts.write_text(plain.replace('    ]\n  }', '    ],\n    "protected_values": ["value-one", "value-two"]\n  }'))
             self.assertEqual(json.loads(facts.read_text())["policy"]["protected_values"], ["value-one", "value-two"])
             declared = {t: self.named(t, here, facts) for t in tools}
-            self.assertEqual({t for t in tools if before[t] != declared[t]}, {"sixi-scanner", "sixi-redteam"})
+            self.assertEqual({t for t in tools if before[t] != declared[t]}, {"sixi-scanner", "mine"})
             # Any other change to the facts is another run for every tool.
             facts.write_text(facts.read_text().replace('"1"', '"2"'))
             self.assertEqual({t for t in tools if declared[t] != self.named(t, here, facts)}, set(tools))

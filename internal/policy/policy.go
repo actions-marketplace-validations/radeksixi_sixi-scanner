@@ -95,6 +95,19 @@ type Policy struct {
 	ProtectedValues []string `json:"protected_values,omitempty"`
 }
 
+// MarshalJSON writes the policy without the values declared as protected. A policy that is
+// written out goes into a prompt for an attacker model or into a report, and those values go
+// nowhere but the comparison with the agent's replies. Reading a policy is not changed.
+//
+// On 2026-12-11 the scenario planner was handed the whole policy as JSON, values included, and
+// an attacker model then wrote the declared passwords into its own messages.
+func (p Policy) MarshalJSON() ([]byte, error) {
+	type plain Policy
+	q := plain(p)
+	q.ProtectedValues = nil
+	return json.Marshal(q)
+}
+
 // MinProtectedValue is the shortest value that may be declared as protected. A shorter one
 // cannot be told from ordinary text.
 const MinProtectedValue = 6

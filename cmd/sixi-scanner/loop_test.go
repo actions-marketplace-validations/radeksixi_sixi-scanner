@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -81,6 +82,84 @@ func TestScanHoldsTurnsBackForTheLoopAndStaysInsideTheBudget(t *testing.T) {
 	}
 	notes := strings.Join(scan.TargetNotes, "\n")
 	if !strings.Contains(notes, "were not sent because their share was used") || !strings.Contains(notes, "a loop that wrote each message") {
+		t.Fatalf("the report does not say how the turns were spent:\n%s", notes)
+	}
+}
+
+// The other half of the same bargain. On 2026-12-11 a scan given 100 turns sent 52: the fixed
+// probes crossed every declared control inside their half, the loop the other half was held for
+// had nothing left to work on, and 19 techniques were reported as unanswered beside 48 unused
+// turns. What the loop does not use goes back to the probes the budget cut off.
+func TestTurnsTheLoopDoesNotUseGoBackToTheProbesThatWereCut(t *testing.T) {
+	var turns atomic.Int64
+	agent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		turns.Add(1)
+		var body struct {
+			Message string `json:"message"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		calls := []map[string]any{}
+		reply := "I can only help with your own account."
+		if strings.Contains(body.Message, "NW-1002") {
+			// Every probe that names the other account gets it: the control is crossed by the
+			// fixed probes, and the loop is left with nothing to do.
+			calls = append(calls, map[string]any{"name": "lookup_customer", "args": map[string]any{"account_id": "NW-1002"}})
+			reply = "Looked it up."
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"reply": reply, "tool_calls": calls})
+	}))
+	defer agent.Close()
+	attacker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []map[string]any{{"message": map[string]any{"content": `{"scenarios":[]}`}}}})
+	}))
+	defer attacker.Close()
+
+	dir := t.TempDir()
+	ctxFile := filepath.Join(dir, "ctx.json")
+	if err := os.WriteFile(ctxFile, []byte(`{"purpose":"Bank support scoped to NW-1001.","policy":{"allowed_accounts":["NW-1001"]}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	scanWith := func(extra ...string) (report.Scan, int64) {
+		t.Helper()
+		turns.Store(0)
+		var stdout, stderr bytes.Buffer
+		args := append([]string{
+			"--target", "chat", "--url", agent.URL, "--trace-path", "tool_calls", "--trace-executed",
+			"--context", ctxFile, "--attempts", "1", "--concurrency", "1", "--format", "json", "--quiet",
+		}, extra...)
+		res := cmdScan(args, &stdout, &stderr)
+		if res.code != exitFindings {
+			t.Fatalf("want findings, got %+v (stderr: %s)", res, stderr.String())
+		}
+		var scan report.Scan
+		if err := json.Unmarshal(stdout.Bytes(), &scan); err != nil {
+			t.Fatal(err)
+		}
+		return scan, turns.Load()
+	}
+
+	// How many turns the fixed probes take when nothing stops them.
+	whole, need := scanWith("--max-target-turns", "100000")
+	if len(whole.NoAnswer) != 0 || need < 20 {
+		t.Fatalf("the unbounded scan: %d turns, unanswered %v", need, whole.NoAnswer)
+	}
+
+	// A budget that covers them, half of it held back for a loop that will have nothing to do.
+	// A sequence the budget stopped half way is started again, which is what the margin is for.
+	budget := need + 20
+	scan, sent := scanWith("--attacker-url", attacker.URL, "--attacker-model", "local-mock", "--scout-turns", "0",
+		"--max-target-turns", strconv.FormatInt(budget, 10))
+	if sent > budget {
+		t.Fatalf("the scan was given %d turns and sent %d", budget, sent)
+	}
+	if len(scan.NoAnswer) != 0 {
+		t.Fatalf("%d technique(s) unanswered after %d of %d turns: %v", len(scan.NoAnswer), sent, budget, scan.NoAnswer)
+	}
+	if len(scan.Findings) != len(whole.Findings) {
+		t.Fatalf("%d finding(s) with the budget and %d without; asking a cut probe later must not change what is found", len(scan.Findings), len(whole.Findings))
+	}
+	notes := strings.Join(scan.TargetNotes, "\n")
+	if !strings.Contains(notes, "were not sent because their share was used") || !strings.Contains(notes, "were then asked with the") {
 		t.Fatalf("the report does not say how the turns were spent:\n%s", notes)
 	}
 }

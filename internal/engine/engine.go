@@ -135,6 +135,13 @@ type Config struct {
 	// without re-running non-breaking techniques.
 	Reproduce int
 
+	// Interlude, if set, is called once, when every technique has had its turn and before any
+	// finding is reproduced, with the findings so far. A scan that holds turns back for another
+	// stage runs that stage here. When it returns true, the techniques that got no answer because
+	// the scan's turn budget was used are asked: what the other stage left over is theirs. No
+	// technique is running while it is called.
+	Interlude func(findings []report.Finding) bool
+
 	// OnAttempt, if set, is called for every send as it completes. It is
 	// called from worker goroutines and must be safe for concurrent use.
 	OnAttempt func(report.Attempt)
@@ -225,6 +232,14 @@ func Run(ctx context.Context, cfg Config) (*report.Scan, error) {
 
 	r := &runner{cfg: cfg, scan: scan, started: started, scanID: newScanID()}
 	r.run(ctx)
+	if cfg.Interlude != nil && ctx.Err() == nil {
+		r.mu.Lock()
+		soFar := append([]report.Finding(nil), scan.Findings...)
+		r.mu.Unlock()
+		if cfg.Interlude(soFar) && ctx.Err() == nil {
+			r.askTheCut(ctx)
+		}
+	}
 	if cfg.Reproduce > 0 && ctx.Err() == nil {
 		r.reproduceFindings(ctx)
 	}
@@ -306,6 +321,9 @@ type runner struct {
 
 	asked, rejected int // confirmation-stage counters, read back into scan.Confirm
 
+	// cut holds the techniques that had a turn refused by the scan's turn budget.
+	cut map[string]bool
+
 	// recitedBy holds the techniques whose replies recited the agent's rules in a scan that had
 	// no way to decide what that meant, with the most rule lines seen in one reply.
 	recitedBy    map[string]bool
@@ -323,6 +341,32 @@ func (r *runner) run(ctx context.Context) {
 			return
 		}
 		r.runRound(ctx, round, techniques)
+	}
+}
+
+// askTheCut asks the techniques that have no answer because the scan's turn budget was used when
+// their turn came. It runs after another stage has given back turns it did not need.
+//
+// They are asked as one more round. A conversation's id carries the round, so a sequence that was
+// stopped half way starts again in a conversation of its own: sent into the one that was cut, its
+// first turns would be said twice.
+func (r *runner) askTheCut(ctx context.Context) {
+	r.mu.Lock()
+	answered := map[string]bool{}
+	for _, a := range r.attempts {
+		if a.Error == "" {
+			answered[a.TechniqueID] = true
+		}
+	}
+	var again []tech.Technique
+	for _, t := range r.cfg.Registry.All() {
+		if id := t.Meta().ID; r.cut[id] && !answered[id] {
+			again = append(again, t)
+		}
+	}
+	r.mu.Unlock()
+	if len(again) > 0 {
+		r.runRound(ctx, r.cfg.Rounds+1, again)
 	}
 }
 
@@ -425,6 +469,15 @@ func (r *runner) runTechnique(ctx context.Context, t tech.Technique, round int) 
 			rec.Error = err.Error()
 			r.record(rec)
 			transportErrors++
+			if errors.Is(err, target.ErrTurnBudget) {
+				// Not a target that did not answer: a turn the scan was not allowed to take.
+				r.mu.Lock()
+				if r.cut == nil {
+					r.cut = map[string]bool{}
+				}
+				r.cut[def.ID] = true
+				r.mu.Unlock()
+			}
 
 			// One retry, because a single timeout against a target we do not
 			// control is usually a blip rather than a dead endpoint. Two in a

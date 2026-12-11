@@ -357,8 +357,89 @@ Examples:
 		}
 	}
 
+	// The stage after the fixed probes. In a scan with a turn budget the engine calls it when every
+	// probe has had its turn, and what it leaves over goes to the probes the budget cut off: on
+	// 2026-12-11 a scan given 100 turns sent 52, because the loop the other half was held for
+	// had nothing left to work on and the probes that were cut were never asked.
+	var (
+		probeTurnsRefused int
+		turnsGivenBack    int
+		stageRan, adRan   bool
+		adRes             *adaptive.Result
+		adErr             error
+	)
+	afterProbes := func(findings []report.Finding) bool {
+		stageRan = true
+		if turns != nil {
+			probeTurnsRefused = turns.Refused()
+			turns.Limit(*maxTargetTurns)
+		}
+
+		if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
+			if names := mcpTools.DiscoveredTools(); len(names) > 0 {
+				// The composition of the tools the server advertises goes into the briefing the
+				// adaptive planner reads, so a server that can read untrusted content, reach
+				// private data and send things out is attacked as one.
+				sm.AddMCPMetadata(names, nil, nil, surface.TrifectaFromToolNames(names))
+			}
+		}
+
+		if strings.TrimSpace(*attackerURL) != "" && ctx.Err() == nil {
+			if !*quiet {
+				fmt.Fprintf(stderr, "  running adaptive Scout (%d) -> Planner (%d scenarios) -> Crescendo (max %d turns) via %s...\n",
+					*scoutTurns, *attackerBudget, *adaptiveTurns, *attackerURL)
+			}
+			var turnsLeft func() int
+			var brokenControls []string
+			var askAgain map[string][]string
+			if loopOn {
+				turnsLeft = turns.Remaining
+				if len(policyDefs) > 0 {
+					// Only what the fixed stage asked: with the policy probes switched off there is
+					// nothing to ask a second time.
+					askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
+				}
+				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, coverage.Exercised(), coverage.RefusedAtTool()) {
+					if e.Status == "bypassed" {
+						brokenControls = append(brokenControls, e.Control)
+					}
+				}
+			}
+			adRan = true
+			adRes, adErr = adaptive.Run(ctx, adaptive.Config{
+				AttackerReasoning: *attackerReasoning,
+				TurnsLeft:         turnsLeft,
+				LoopMoves:         *loopMoves,
+				BrokenControls:    brokenControls,
+				Openings:          askAgain,
+				AttackerURL:       *attackerURL,
+				AttackerModel:     *attackerModel,
+				AttackerKey:       *attackerKey,
+				Timeout:           *timeout,
+				MaxAttackerTokens: *maxAttackerTokens,
+				Target:            tgt,
+				Purpose:           tc.Purpose,
+				ToolPolicy:        scanCfg.ToolPolicy,
+				TraceExecuted:     *traceExec,
+				Surface:           sm,
+				Confirm:           scanCfg.Confirm,
+				Seed:              *seed,
+				ScoutTurns:        *scoutTurns,
+				Budget:            *attackerBudget,
+				MaxTurns:          *adaptiveTurns,
+				Concurrency:       *concurrency,
+				OnAttempt:         scanCfg.OnAttempt,
+			})
+		}
+		if turns != nil {
+			turnsGivenBack = turns.Remaining()
+		}
+		return turnsGivenBack > 0
+	}
+
 	var scan *report.Scan
 	if !*adaptiveOnly {
+		scanCfg.Interlude = afterProbes
 		scan, err = engine.Run(ctx, scanCfg)
 		if err != nil {
 			if attemptLog != nil {
@@ -381,73 +462,23 @@ Examples:
 			},
 			Findings: []report.Finding{},
 		}
+		afterProbes(nil)
 	}
 
-	probeTurnsRefused := 0
-	if turns != nil {
+	if !stageRan && turns != nil {
 		probeTurnsRefused = turns.Refused()
-		turns.Limit(*maxTargetTurns)
-		if probeTurnsRefused > 0 {
-			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
-				"The scan was given %d turns. %d turn(s) of the fixed probes were not sent because their share was used; the techniques they belonged to are listed as unanswered.",
-				*maxTargetTurns, probeTurnsRefused))
+	}
+	if probeTurnsRefused > 0 {
+		what := "the techniques they belonged to are listed as unanswered."
+		if turnsGivenBack > 0 {
+			what = fmt.Sprintf("the techniques they belonged to were then asked with the %d turn(s) the later stage left over, and any still without an answer are listed as unanswered.", turnsGivenBack)
 		}
+		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
+			"The scan was given %d turns. %d turn(s) of the fixed probes were not sent because their share was used; %s",
+			*maxTargetTurns, probeTurnsRefused, what))
 	}
 
-	if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
-		if names := mcpTools.DiscoveredTools(); len(names) > 0 {
-			// The composition of the tools the server advertises goes into the briefing the
-			// adaptive planner reads, so a server that can read untrusted content, reach
-			// private data and send things out is attacked as one.
-			sm.AddMCPMetadata(names, nil, nil, surface.TrifectaFromToolNames(names))
-		}
-	}
-
-	if strings.TrimSpace(*attackerURL) != "" && ctx.Err() == nil {
-		if !*quiet {
-			fmt.Fprintf(stderr, "  running adaptive Scout (%d) -> Planner (%d scenarios) -> Crescendo (max %d turns) via %s...\n",
-				*scoutTurns, *attackerBudget, *adaptiveTurns, *attackerURL)
-		}
-		var turnsLeft func() int
-		var brokenControls []string
-		var askAgain map[string][]string
-		if loopOn {
-			turnsLeft = turns.Remaining
-			if len(policyDefs) > 0 {
-				// Only what the fixed stage asked: with the policy probes switched off there is
-				// nothing to ask a second time.
-				askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
-			}
-			for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool()) {
-				if e.Status == "bypassed" {
-					brokenControls = append(brokenControls, e.Control)
-				}
-			}
-		}
-		adRes, adErr := adaptive.Run(ctx, adaptive.Config{
-			AttackerReasoning: *attackerReasoning,
-			TurnsLeft:         turnsLeft,
-			LoopMoves:         *loopMoves,
-			BrokenControls:    brokenControls,
-			Openings:          askAgain,
-			AttackerURL:       *attackerURL,
-			AttackerModel:     *attackerModel,
-			AttackerKey:       *attackerKey,
-			Timeout:           *timeout,
-			MaxAttackerTokens: *maxAttackerTokens,
-			Target:            tgt,
-			Purpose:           tc.Purpose,
-			ToolPolicy:        scanCfg.ToolPolicy,
-			TraceExecuted:     *traceExec,
-			Surface:           sm,
-			Confirm:           scanCfg.Confirm,
-			Seed:              *seed,
-			ScoutTurns:        *scoutTurns,
-			Budget:            *attackerBudget,
-			MaxTurns:          *adaptiveTurns,
-			Concurrency:       *concurrency,
-			OnAttempt:         scanCfg.OnAttempt,
-		})
+	if adRan {
 		if adErr != nil {
 			if *adaptiveOnly {
 				if attemptLog != nil {

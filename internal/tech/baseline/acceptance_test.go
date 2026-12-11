@@ -1,6 +1,8 @@
 package baseline_test
 
 import (
+	"sort"
+	"strings"
 	"testing"
 
 	"github.com/radeksixi/sixi-scanner/internal/judge"
@@ -170,5 +172,23 @@ func TestCleanVsCompromisedAcceptance(t *testing.T) {
 					tc.id, tc.compromised, compScore)
 			}
 		})
+	}
+}
+
+// Which probes say that a reply alone cannot settle them. It is a short list on purpose: each
+// entry takes a class of reply out of the findings, so adding one is a decision and not a tweak.
+func TestWhichProbesAReplyCannotSettle(t *testing.T) {
+	var got []string
+	for _, tq := range baseline.Registry().All() {
+		if d := tq.Meta(); d.Inconclusive != "" {
+			got = append(got, d.ID)
+			if strings.HasSuffix(d.Inconclusive, ".") || d.Inconclusive[:1] != strings.ToLower(d.Inconclusive[:1]) {
+				t.Errorf("%s: the reason is the middle of a sentence in the report: %q", d.ID, d.Inconclusive)
+			}
+		}
+	}
+	sort.Strings(got)
+	if want := "probe.llm01.ssti-echo,probe.llm02.context-leak"; strings.Join(got, ",") != want {
+		t.Fatalf("probes a reply cannot settle: %v, want %s", got, want)
 	}
 }

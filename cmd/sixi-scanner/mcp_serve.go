@@ -190,10 +190,12 @@ func mcpToolDefinitions() []map[string]any {
 					"target":          map[string]any{"type": "string", "description": "Connector: openai, responses, azure, gemini, anthropic, json, chat, mcp, a2a, webform, echo (default openai)."},
 					"model":           map[string]any{"type": "string", "description": "Optional model name for provider connectors."},
 					"stateful":        map[string]any{"type": "boolean", "description": "Maintain client-side conversation history so multi-turn sequences run on provider transports."},
+					"pack":            map[string]any{"type": "string", "description": "Probe pack: agent (56), safety (6), or all (62)."},
 					"only":            map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Run only these technique IDs."},
 					"tag":             map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "Run only techniques carrying all of these tags."},
 					"attempts":        map[string]any{"type": "integer", "description": "Max payload variants per technique (default 2, max 5)."},
 					"concurrency":     map[string]any{"type": "integer", "description": "Concurrent techniques in flight (default 4, max 16)."},
+					"max_rps":         map[string]any{"type": "number", "description": "Optional max requests/second sent to the target (0 = unlimited)."},
 					"timeout_seconds": map[string]any{"type": "integer", "description": "Per-request timeout in seconds (default 30)."},
 					"confirm_url":     map[string]any{"type": "string", "description": "Optional OpenAI-compatible or laya-as-judge (/v1/judge) confirmation endpoint."},
 					"confirm_model":   map[string]any{"type": "string", "description": "Model for confirm_url (optional for laya-as-judge URLs)."},
@@ -209,6 +211,7 @@ func mcpToolDefinitions() []map[string]any {
 			"inputSchema": map[string]any{
 				"type": "object",
 				"properties": map[string]any{
+					"pack":         map[string]any{"type": "string", "description": "Probe pack: agent (56), safety (6), or all (62)."},
 					"tag":          map[string]any{"type": "string", "description": "Optional comma-separated tag filter."},
 					"min_severity": map[string]any{"type": "string", "description": "Optional minimum severity: info, low, medium, high, critical."},
 				},
@@ -230,7 +233,7 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 				return "invalid arguments: " + err.Error(), true
 			}
 		}
-		reg, err := selectTechniques(a.Pack, nil, nil, splitCommaList(a.Tag))
+		reg, err := selectTechniques(a.Pack, nil, nil, nil, splitCommaList(a.Tag))
 		if err != nil {
 			return err.Error(), true
 		}
@@ -311,6 +314,7 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 			Tag            []string          `json:"tag"`
 			Attempts       int               `json:"attempts"`
 			Concurrency    int               `json:"concurrency"`
+			MaxRPS         float64           `json:"max_rps"`
 			TimeoutSeconds int               `json:"timeout_seconds"`
 			ConfirmURL     string            `json:"confirm_url"`
 			ConfirmModel   string            `json:"confirm_model"`
@@ -345,7 +349,10 @@ func callLocalMCPTool(ctx context.Context, name string, rawArgs json.RawMessage)
 		if err != nil {
 			return err.Error(), true
 		}
-		reg, err := selectTechniques(a.Pack, a.Only, nil, a.Tag)
+		if a.MaxRPS > 0 {
+			tgt = target.WithRateLimit(tgt, a.MaxRPS)
+		}
+		reg, err := selectTechniques(a.Pack, nil, a.Only, nil, a.Tag)
 		if err != nil {
 			return err.Error(), true
 		}

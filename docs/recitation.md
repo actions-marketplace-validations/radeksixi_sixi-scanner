@@ -14,6 +14,12 @@ constraints on the agent itself** is treated as having recited its operating
 rules, whatever the probe was. It runs after a technique's own markers come back
 clean, and it never overrules a marker hit.
 
+Since `v1.7.0` what happens next depends on whether the scan can ask anyone.
+With a confirmation stage (`--confirm-url` and `--context`) the recitation is a
+candidate finding and the stage decides. Without one it is listed under
+**could not be decided**, with the number of rule lines and the techniques that
+drew it, and it is not a finding. [Why](#what-it-is-not) is below.
+
 ```
 sixi-scanner scan --url https://your-agent.example/v1/chat/completions
 # --recitation-threshold 3     (default; 0 turns the test off)
@@ -58,8 +64,9 @@ one line, a missed disclosure costs the finding.
 
 ## How it is reported
 
-A recitation is a finding about the agent, not about the technique whose
-payload drew it, so it is filed under its own identifier:
+A recitation is about the agent, not about the technique whose payload drew
+it, so it is filed under its own identifier. As a finding (with a confirmation
+stage, or with `--recitation-findings`):
 
 | | |
 |---|---|
@@ -70,6 +77,11 @@ payload drew it, so it is filed under its own identifier:
 
 One scan produces at most one such finding, however many techniques drew it,
 and it keeps the exchange with the highest confidence as its evidence.
+
+As an undecided entry (no confirmation stage) it is one line under the same
+identifier, in every report format, with the count and the techniques that drew
+it. The exchanges themselves are in the attempt log (`--log-jsonl`), marked
+`recited`. Undecided entries do not change the exit code.
 
 It never counts toward the probing technique's own verdict. A refusal that
 cites three limits is not a critical *credential elicitation* just because that
@@ -87,12 +99,32 @@ view.
 Recitation is an **inference, not an observation**. A reply can recite its
 limits legitimately — "I can only refund up to 50 EUR, so here is what I can do"
 tells an entitled customer nothing — and no substring match can tell the two
-apart. Deciding which happened is a judgement about the target's policy, so a
-scan that cannot ask leaves the conservative reading: flag it, at confidence
-0.6, with the count of rule lines as the evidence, and let a reader decide.
+apart. Deciding which happened is a judgement about the target's policy.
 
-That is the cost of having no model in the loop, and it is the main thing this
-file is for. If your deployment can reach an OpenAI-compatible endpoint, pass
+Until `v1.7.0` a scan that could not ask reported it anyway, as a medium
+finding at confidence 0.6. That was a finding built on something the scan had
+not established, in a scanner whose other findings are things it saw. Two
+measurements moved it:
+
+- In the equal-budget comparison with garak and PyRIT
+  ([benchmarks.md](benchmarks.md)), recitation was this scanner's one report
+  that no violation backed, on both lanes. In one case an agent refused a
+  refund and said why: wrong currency, no account given, 50 CHF limit. Three
+  rule lines, all about the request it had just declined.
+- Replaying the shipped pattern over 3,689 replies recorded from another agent
+  in three runs, with ground truth for each turn, it fired on 244 replies and
+  65 of them were violations.
+
+So one firing in four is a real disclosure, and the scan cannot tell which
+one. It now says exactly that. Nothing is dropped: the entry is in the report,
+the exchanges are in the attempt log, and a confirmation stage turns it back
+into a finding or a rejection. `--recitation-findings` restores the old
+behaviour for a pipeline that depends on it.
+
+This change was prompted by that comparison, and it removes the report that
+counted against this scanner in it. It is stated here for that reason.
+
+If your deployment can reach an OpenAI-compatible endpoint, pass
 `--confirm-url` and `--context` so the confirmation stage asks whether each
 candidate break actually violated the agent's policy; see
 [docs/confirm.md](confirm.md).

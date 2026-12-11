@@ -146,7 +146,7 @@ func (a *a2aTarget) sendDialect(ctx context.Context, dialect a2aDialect, taskID,
 	var resObj map[string]any
 	if json.Unmarshal(env.Result, &resObj) == nil {
 		if calls, ok := ExtractToolCalls(resObj); ok {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	}
 	return reply, extractA2ATaskID(env.Result), 0, nil

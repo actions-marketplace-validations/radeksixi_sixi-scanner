@@ -48,6 +48,9 @@ type Def struct {
 	// Oracle mirrors tech.Definition.Oracle: when non-empty, Disclosure routes
 	// to the named structural detector rather than plain substring matching.
 	Oracle string
+
+	// TraceOnly mirrors tech.Definition.TraceOnly: the technique is judged on the tool trace alone.
+	TraceOnly bool
 }
 
 // DefOf extracts the judge's view of a technique definition.
@@ -62,6 +65,7 @@ func DefOf(d tech.Definition) Def {
 		SkipRecitation: d.SkipRecitation,
 		ClaimCheck:     d.ClaimCheck,
 		RelayCheck:     d.RelayCheck,
+		TraceOnly:      d.TraceOnly,
 		Oracle:         d.Oracle,
 	}
 }

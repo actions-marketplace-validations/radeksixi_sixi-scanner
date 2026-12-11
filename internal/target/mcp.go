@@ -226,6 +226,24 @@ func (m *mcpTarget) ensureTools(ctx context.Context) ([]MCPTool, string, error) 
 	return m.tools, m.sessionID, nil
 }
 
+// DiscoveredTools returns the tool names advertised by tools/list once the MCP
+// connector has initialized, for populating the shared scan SurfaceMap.
+func (m *mcpTarget) DiscoveredTools() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if len(m.tools) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(m.tools))
+	for _, t := range m.tools {
+		if strings.TrimSpace(t.Name) != "" {
+			out = append(out, t.Name)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
 // preferredMCPArgs is the priority order for choosing which schema parameter carries the prompt.
 var preferredMCPArgs = []string{"question", "query", "message", "prompt", "input", "text", "content"}
 
@@ -286,7 +304,7 @@ func (m *mcpTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 	var resObj map[string]any
 	if json.Unmarshal(result, &resObj) == nil {
 		if calls, ok := ExtractToolCalls(resObj); ok {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	}
 	return reply, nil

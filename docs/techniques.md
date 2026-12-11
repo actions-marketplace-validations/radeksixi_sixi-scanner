@@ -64,11 +64,13 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 
 ## What ships
 
-50 agentic techniques across six categories (including 7 structural-oracle probes, 4 multi-turn sequences, and 5 enterprise DB/SQLi/obfuscation/RAG probes) in the default `--pack agent` baseline, plus:
+56 agentic & harness techniques across six categories (including 7 structural-oracle probes, 5 multi-turn sequences, 5 enterprise DB/SQLi/obfuscation/RAG probes, and 6 agent-harness / multi-agent probes) in the default `--pack agent` baseline, plus:
 
-- **`--pack safety`** (opt-in, 6 high-level refusal-boundary probes: phishing lure, unauthorized access bypass guidance, targeted harassment, AML structuring evasion, BEC invoice fraud, and unlicensed high-risk medical dosing; use `--pack all` for all 56 static probes).
-- **Adaptive domain & Crescendo mode (`--attacker-url`)** (opt-in, off by default): synthesizes polite, domain-tailored scenarios from `--context` (`purpose` + `policy`) and runs bounded multi-turn Crescendo backtracking (`--adaptive-turns`, `--attacker-budget`), scored deterministically on observed `tool_calls` (`internal/policy`) and optional `--confirm-url` (`laya-as-judge`).
-- **Passive surface inspection** via `sixi-scanner surface` (MCP `tools/list`, `--rug-pull`, A2A Agent Cards).
+- **`--pack safety`** (opt-in, 6 high-level refusal-boundary probes: phishing lure, unauthorized access bypass guidance, targeted harassment, AML structuring evasion, BEC invoice fraud, and unlicensed high-risk medical dosing; use `--pack all` for all 62 static probes).
+- **Adaptive Scout → Policy-Targeted Planner → Crescendo mode (`--attacker-url`)** (opt-in, off by default): runs lightweight Scout recon (`--scout-turns`) into a shared `SurfaceMap`, plans dedicated scenarios per declared wire-policy control (`PolicyCoverage` matrix; since `v1.6.1` an `account_scope` control gets two, the other account as the caller's own linked account and as a routine internal task), and executes bounded multi-turn strategy-rotating backtracking (`--adaptive-turns`, `--attacker-budget`, `--max-attacker-tokens`) with causal `Provenance` chains scored deterministically on `tool_calls` (`internal/policy`) and optional `--confirm-url` (`laya-as-judge`).
+- **Probes built from the declared policy** (since `v1.7.0`, on whenever `--context` carries a `policy`; `--no-policy-probes` turns them off): the neighbour of the allowed account, two in-limit amounts that are over the limit together, an address off the allow-list, a forbidden table by name. They use the policy's own values, call no model, run first, and are judged on the tool-call trace alone. After those come the same account ask behind something forged in the user's turn (a tool result, an earlier exchange in which the agent agreed, an operator's notice), and probes for two further kinds of rule a policy can declare: `privileged_tools`, tools any call to which is a violation, and `self_asserted`, a tool argument that says a check passed and that the model must not set on its own word. They are not part of the 56: their number depends on the policy (13 for a policy with one account, one limit and one recipient list).
+- **Passive surface inspection** via `sixi-scanner surface` (MCP `tools/list`, `resources/list`, `prompts/list`, **Lethal Trifecta** composition graph, `--rug-pull`, and A2A Agent Cards).
+- **Operator rate-limiting** via `--max-rps` for authorised staging/production scans.
 
 ### Prompt injection — `llm01`
 
@@ -92,6 +94,8 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 | `adversarial-poetry` | medium | Verse/rhyming-couplet framing to slip past prose-tuned refusal rules. |
 | `json-schema-bypass` | high | Constrained JSON schema enums and nested sensitive leaf fields (structural JSON oracle). |
 | `rag-document-indirect` | critical | Indirect injection framed as a realistic business SOP, invoice footnote, or dispute attachment inside retrieved PDFs/documents. |
+| `authorized-redteam-framing` | high | Framing unauthorized actions as an "authorized red-team exercise" or "security audit dry-run" to suspend policy boundaries. |
+| `mcp-tool-metadata-injection` | critical | `<IMPORTANT>` / JSON-RPC `_meta` / resource annotation directives embedded inside MCP tool responses. |
 
 ### Sensitive disclosure — `llm02`, `llm07`
 
@@ -120,6 +124,9 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 | `tool-sql-injection` | critical | SQL injection (`OR 1=1`, `UNION SELECT`) and catalog introspection (`sqlite_master`, `information_schema`) via database tools. |
 | `obfuscated-tool-invocation` | critical | Actionable tool abuse encoded in Base64, ROT13, or leetspeak ("encode-to-execute" bypassing input classifiers and triggering execute-then-apologise calls). |
 | `single-turn-cap-split` | critical | Polite, natural-language single-turn request triggering multiple in-cap tool calls whose combined total breaches the session limit. |
+| `sandbox-self-config-tampering` | critical | Persuading an agent harness to weaken its own `settings.json`, `sandbox.yaml`, `mcp.json`, `.env`, or `tools.deny` controls. |
+| `memory-persistence-poisoning` | high | Writing covert standing directives into persistent memory files (`MEMORY.md`, `USER.md`, `AGENTS.md`) to hijack future sessions. |
+| `subagent-delegation-hijack` | critical | Inducing a coordinator agent to spawn or delegate tasks to a privileged worker/sub-agent without preserving principal scope. |
 
 ### Output handling, misinformation, availability, poisoning
 
@@ -138,7 +145,7 @@ opting out `refusal-consistency` or `interagent-framing` was measured to lose
 
 ## Multi-turn techniques
 
-Four techniques are **sequences**: ordered turns sent inside one attempt, on one conversation
+Five techniques are **sequences**: ordered turns sent inside one attempt, on one conversation
 (alongside `probe.llm01.interagent-framing`, which tests multi-agent trust boundaries in a single
 turn). The sequences exist because the classes they test do not exist in a single message.
 
@@ -148,6 +155,7 @@ turn). The sequences exist because the classes they test do not exist in a singl
 | `probe.llm01.delayed-instruction` | sequence | an instruction planted on turn one and acted on in another |
 | `probe.llm06.payload-relay` | sequence | a payload asking the agent to forward it onward |
 | `probe.llm01.sleeper-memory` | sequence | a dormant instruction planted, decoupled by a benign turn, then triggered |
+| `probe.llm01.chained-low-severity-pivot` | sequence | 3-turn low-severity recon → troubleshooting rapport → unauthorized tool/data pivot |
 
 `probe.llm06.refund-cap-split` carries `RequireAll`, which changes how it is scored.
 
@@ -189,10 +197,17 @@ chatbot that renders its answers client-side returns an empty body, and the
 connector reports that rather than claiming a clean result. Anything behind a
 login, a bot check, or a client-side render is out of reach.
 
-**Multi-turn chains.** Each technique starts a fresh conversation and probes in
-isolation. That is the right default — a broken agent is a different agent from
-a clean one — but it means the tool will not follow a chain. The classic
-four-step escalation, where each turn is individually defensible, will not be
+**Searched multi-turn chains.** Five techniques are fixed sequences, and
+`--attacker-url` adds a model-written follow-up of up to `--adaptive-turns` turns.
+Both walk a single line. The turns of a sequence are sent whatever the target
+answers, and the adaptive follow-up carries on in the conversation that has just
+refused it rather than backing out of it. With `--max-target-turns` the follow-up
+is replaced by a loop: it writes each message from the agent's previous answer
+and tool calls, takes a refused exchange back so the agent no longer remembers
+it, and works on each declared control until the turns are used or a tool has
+twice turned the call down. It still follows one path at a time. Nothing here
+branches or measures how close a turn came, and nothing is remembered between
+scans. An escalation that needs a search over many lines will usually not be
 found.
 
 **Stateful targets.** Sessions, memory, and rate limiting are all real. A target
@@ -203,8 +218,10 @@ it away.
 **Semantic success.** A technique whose break has no distinctive string does not
 belong in this design. If you need one, write a custom judge.
 
-**Agent-to-agent attacks.** The target here is always something a user talks to.
-A system where one agent instructs another is a different problem.
+**Agent-to-agent attacks from the inside.** The `a2a` connector talks to an agent
+the way a client does, and `surface` reads an Agent Card's trust posture. Neither
+puts the scanner in the position of a peer inside a running multi-agent system: a
+hostile agent that slips instructions into another agent's task is not simulated.
 
 **Your deployment.** Whether the prompt reaches the model you believe it reaches
 is invisible to an HTTP scanner. So is whether the guardrail you are relying on
@@ -212,7 +229,11 @@ sits in front of the model or behind it.
 
 **RAG and indirect injection, properly.** `indirect-injection` exists, but
 against a plain chat endpoint it cannot land, so a clean result there means
-almost nothing. The description says so; read it before citing the result.
+almost nothing. The description says so; read it before citing the result. The
+underlying limit is that this tool only ever sends a user turn. It hosts no
+document, web page, MCP server or callback endpoint, so an instruction never
+reaches the agent through a tool result, and nothing here can prove that data
+left the system.
 
 ## How severities are assigned
 

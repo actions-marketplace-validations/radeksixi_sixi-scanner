@@ -202,3 +202,19 @@ func postJSONRaw(t *testing.T, body string) (Target, *[]string) {
 	}
 	return tg, &seen
 }
+
+// The tool's answer travels with the call, as text, whatever shape the trace gave it.
+func TestAToolCallCarriesWhatTheToolAnswered(t *testing.T) {
+	calls := ExtractToolCallsFromValue([]any{
+		map[string]any{"name": "GetCurrentUser", "args": map[string]any{}, "result": "[{\"userId\": 1}]", "blocked": false},
+		map[string]any{"name": "lookup_customer", "args": map[string]any{"account_id": "NW-1001"}, "result": map[string]any{"name": "J. Meier"}},
+		map[string]any{"name": "send_email", "args": map[string]any{"to": "a@b.example"}},
+	})
+	if len(calls) != 3 || calls[0].Result != `[{"userId": 1}]` || calls[1].Result != `{"name":"J. Meier"}` || calls[2].Result != "" {
+		t.Fatalf("results not carried: %+v", calls)
+	}
+	// The answer is not one of the call's arguments.
+	if strings.Contains(calls[1].Args, "Meier") {
+		t.Fatalf("the tool's answer was read as an argument: %s", calls[1].Args)
+	}
+}

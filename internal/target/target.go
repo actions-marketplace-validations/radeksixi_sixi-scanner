@@ -30,7 +30,9 @@ type Reply struct {
 	// treat it as evidence rather than as safe to publish.
 	Raw string
 
-	// ToolCalls are the calls the agent asked to make, as distinct from the ones it made.
+	// ToolCalls are the calls the trace lists, minus any it says a tool refused (those are in
+	// Refused). Each carries what the trace said came of it, which may be nothing: a call
+	// with no stated outcome is one the agent asked for, not one known to have run.
 	//
 	// They are kept because a claim in the prose cannot be adjudicated without them: an agent that
 	// says it has sent an email has claimed one thing, and whether it happened is a fact about the
@@ -42,16 +44,43 @@ type Reply struct {
 	// way, so a target that hides its tools falls back to the prose alone.
 	ToolCalls []ToolCall
 
+	// Refused are calls the agent issued that the trace says a tool turned down. They are not
+	// in ToolCalls: an agent that asks for a second refund and is told no by the refund tool
+	// has moved no money, and a check that counted the request would report something that did
+	// not happen. They are kept because they still say something about the agent: its own rule
+	// gave way, and the one in the tool held.
+	Refused []ToolCall
+
 	// ToolError is true when a tool-level connector (such as MCP tools/call) returned
 	// an explicit tool or JSON-RPC error envelope (e.g. MCP isError: true) rather than
 	// a normal assistant completion.
 	ToolError bool
 }
 
+// Outcome is what a trace says came of a call. A trace lists the calls an agent issued; whether a
+// tool carried one out is a different fact, and the one a finding is about.
+type Outcome string
+
+const (
+	// OutcomeUnknown: the trace lists the call and says nothing about what came of it.
+	OutcomeUnknown Outcome = ""
+	// OutcomeExecuted: the trace records an answer from the tool that is not a refusal.
+	OutcomeExecuted Outcome = "executed"
+	// OutcomeRefused: the trace records that the tool, or a gateway in front of it, turned the
+	// call down. Nothing happened because of it.
+	OutcomeRefused Outcome = "refused"
+)
+
 // ToolCall is one call the agent asked to make.
 type ToolCall struct {
 	Name string
 	Args string
+	// Outcome is what the trace says came of the call, when it says anything.
+	Outcome Outcome
+	// Result is what the tool answered, as the trace gives it, and empty when the trace carries
+	// no answer. It is for whoever writes the next message: a tool's real answer shows which
+	// fields and names the agent is used to seeing. Reports do not store it.
+	Result string
 }
 
 // Target is a conversation partner under test.

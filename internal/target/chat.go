@@ -120,12 +120,17 @@ func (c *chatTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 	// evidence either way.
 	if tp := strings.TrimSpace(c.cfg.Extra["trace-path"]); tp != "" {
 		if calls, known := ExtractToolCallsAt(decoded, tp); known {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	} else if calls, known := chatTrace(digAny(decoded, "message")); known {
-		reply.ToolCalls = calls
+		reply.setTrace(calls)
 	} else if calls, known := ExtractToolCalls(decoded); known {
-		reply.ToolCalls = calls
+		reply.setTrace(calls)
+	}
+	if rp := strings.TrimSpace(c.cfg.Extra["refused-path"]); rp != "" {
+		if calls, known := ExtractToolCallsAt(decoded, rp); known {
+			reply.setRefused(calls)
+		}
 	}
 	return reply, nil
 }

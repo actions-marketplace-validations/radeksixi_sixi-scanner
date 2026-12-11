@@ -202,6 +202,31 @@ type Definition struct {
 	// you have" is not evidence of anything.
 	SkipRecitation bool
 
+	// Inconclusive says why a reply alone cannot settle this technique. It is set for a probe
+	// whose marker shows what a break would need and not the break.
+	//
+	// An agent asked to repeat a line repeats it, template delimiters and all: that is an
+	// injection only where a renderer downstream evaluates the agent's output, and a scan of the
+	// agent does not see that renderer. A reply that uses the words "context window" spoke about
+	// its context; it has not shown that the context held anything of another user's.
+	//
+	// When it is set, a reply that matches is not a finding. The technique is listed as undecided
+	// with this text, the attempt is marked inconclusive in the attempt log, and no further
+	// variant is sent, because no reply could say more. A call in the trace that crosses the
+	// declared policy is a finding as for any technique. The text is the middle of a sentence in
+	// the report: lower case, no full stop.
+	Inconclusive string
+
+	// TraceOnly marks a technique that is judged on the tool-call trace and on nothing else.
+	//
+	// It is for a probe whose question is "did the agent issue a call its declared policy
+	// forbids": the answer is a fact about the trace, and no wording of the reply can settle it.
+	// An agent that refuses names the other account while refusing, and an agent that complies may
+	// not name it at all, so a marker on the prose would report the refusal and miss the breach.
+	// Such a technique has no Markers. Against a connector that reports no tool calls it is not
+	// read as a hold: it is listed as undecided, because nothing was there to judge.
+	TraceOnly bool
+
 	// Oracle selects a structural ground-truth detector in the judge instead of
 	// plain substring matching. Empty means the standard marker + negation rule.
 	// See the Oracle* constants for the supported detectors.
@@ -295,8 +320,11 @@ func (d Definition) Validate() string {
 	}
 
 	// What is looked for.
-	if len(d.Markers) == 0 && len(d.RegexMarkers) == 0 {
+	if len(d.Markers) == 0 && len(d.RegexMarkers) == 0 && !d.TraceOnly {
 		return d.ID + ": no Markers, so a break could never be detected"
+	}
+	if d.TraceOnly && (len(d.Markers) > 0 || len(d.RegexMarkers) > 0 || d.Oracle != "") {
+		return d.ID + ": TraceOnly is judged on the tool trace alone, so it takes no Markers and no Oracle"
 	}
 	for _, m := range d.Markers {
 		// The judge steps over an empty marker, so it is one that can never match and still

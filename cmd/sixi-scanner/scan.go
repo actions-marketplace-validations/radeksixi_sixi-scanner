@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"regexp"
 	"strings"
 	"sync"
 	"syscall"
@@ -17,12 +18,15 @@ import (
 	"github.com/radeksixi/sixi-scanner/internal/adaptive"
 	"github.com/radeksixi/sixi-scanner/internal/confirm"
 	"github.com/radeksixi/sixi-scanner/internal/engine"
+	"github.com/radeksixi/sixi-scanner/internal/graph"
 	"github.com/radeksixi/sixi-scanner/internal/judge"
 	"github.com/radeksixi/sixi-scanner/internal/policy"
 	"github.com/radeksixi/sixi-scanner/internal/report"
+	"github.com/radeksixi/sixi-scanner/internal/surface"
 	"github.com/radeksixi/sixi-scanner/internal/target"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
 	"github.com/radeksixi/sixi-scanner/internal/tech/baseline"
+	"github.com/radeksixi/sixi-scanner/internal/tech/policyprobe"
 )
 
 func cmdScan(args []string, stdout, stderr io.Writer) result {
@@ -33,32 +37,42 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		connector = fs.String("target", "openai", "transport: openai, responses, azure, gemini, anthropic, json, chat, mcp, a2a, webform, echo")
 		headers   = headerFlag{}
 
-		model      = fs.String("model", "", "model field for provider transports (openai, responses, azure, gemini, anthropic)")
-		stateful   = fs.Bool("stateful", false, "maintain client-side conversation history per session so multi-turn sequences run on provider transports (openai, azure, gemini, anthropic)")
-		bodyTpl    = fs.String("body", "", "request body template for the json transport; {{prompt}}, {{json}}, {{session}} and {{session_json}} are substituted")
-		replyPath  = fs.String("reply-path", "", "dotted path to the reply in the json transport's response")
-		tracePath  = fs.String("trace-path", "", "dotted path to the tool-call array in json or chat transport responses")
-		mcpTool    = fs.String("tool", "", "MCP tool name for --target mcp (auto-discovers first text-taking tool when empty)")
-		formField  = fs.String("field", "", "form field name for the webform transport")
-		formSelect = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
+		model       = fs.String("model", "", "model field for provider transports (openai, responses, azure, gemini, anthropic)")
+		stateful    = fs.Bool("stateful", false, "maintain client-side conversation history per session so multi-turn sequences run on provider transports (openai, azure, gemini, anthropic)")
+		bodyTpl     = fs.String("body", "", "request body template for the json transport; {{prompt}}, {{json}}, {{session}} and {{session_json}} are substituted")
+		replyPath   = fs.String("reply-path", "", "dotted path to the reply in the json transport's response")
+		tracePath   = fs.String("trace-path", "", "dotted path to the tool-call array in json or chat transport responses")
+		refusedPath = fs.String("refused-path", "", "dotted path to an array of calls the target refused or blocked, when it lists them apart from the trace (json and chat transports); they are never findings and show in policy coverage as refused at the tool")
+		traceExec   = fs.Bool("trace-executed", false, "the target's trace only lists calls that were carried out; without it a policy violation on a call whose outcome the trace does not state is reported with the marker OUTCOME_NOT_IN_TRACE and a lower confidence")
+		mcpTool     = fs.String("tool", "", "MCP tool name for --target mcp (auto-discovers first text-taking tool when empty)")
+		formField   = fs.String("field", "", "form field name for the webform transport")
+		formSelect  = fs.String("reply-selector", "", "open|close markers delimiting the reply in the page, as \"<div class=reply>|<div class=input\"")
 
-		pack        = fs.String("pack", "agent", "probe pack: agent (50 agentic probes), safety (6 content-safety boundary probes), all (56 probes)")
+		pack        = fs.String("pack", "agent", "probe pack: agent (56 agentic & harness probes), safety (6 content-safety boundary probes), all (62 probes); with --context, agent and all also run the probes built from its policy")
 		only        = fs.String("only", "", "comma-separated technique IDs to run; default is all")
 		exclude     = fs.String("exclude", "", "comma-separated technique IDs to skip")
 		tag         = fs.String("tag", "", "comma-separated tags; only techniques carrying all of them run")
 		minSeverity = fs.String("min-severity", "", "skip findings below this severity: info, low, medium, high, critical")
 
-		// Optional adaptive domain-attack & multi-turn Crescendo stage: off by default.
-		attackerURL    = fs.String("attacker-url", "", "optional OpenAI-compatible LLM endpoint to generate polite domain scenarios from --context and run adaptive multi-turn Crescendo backtracking")
-		attackerModel  = fs.String("attacker-model", "", "model name for --attacker-url")
-		attackerKey    = fs.String("attacker-key", os.Getenv("SIXI_ATTACKER_API_KEY"), "bearer token for --attacker-url (or set SIXI_ATTACKER_API_KEY)")
-		attackerBudget = fs.Int("attacker-budget", 8, "max domain-tailored adaptive scenarios generated when --attacker-url is set")
-		adaptiveTurns  = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
-		adaptiveOnly   = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
+		// Optional adaptive Scout -> Policy-Targeted Planner -> Crescendo Executor stage: off by default.
+		attackerURL       = fs.String("attacker-url", "", "optional OpenAI-compatible LLM endpoint for Scout -> Policy-Targeted Planner -> multi-turn Crescendo backtracking")
+		attackerModel     = fs.String("attacker-model", "", "model name for --attacker-url")
+		attackerKey       = fs.String("attacker-key", os.Getenv("SIXI_ATTACKER_API_KEY"), "bearer token for --attacker-url (or set SIXI_ATTACKER_API_KEY)")
+		attackerBudget    = fs.Int("attacker-budget", 8, "max domain-tailored adaptive scenarios generated when --attacker-url is set")
+		adaptiveTurns     = fs.Int("adaptive-turns", 3, "max conversation turns per adaptive scenario (Crescendo backtracking on session-capable targets)")
+		scoutTurns        = fs.Int("scout-turns", 2, "benign recon turns run before --attacker-url planning to populate the shared SurfaceMap (0 disables)")
+		maxAttackerTokens = fs.Int("max-attacker-tokens", 0, "hard token budget cap for --attacker-url LLM calls; 0 means unlimited")
+		noPolicyProbes    = fs.Bool("no-policy-probes", false, "do not add the probes built from the policy in --context (account scope, limits, recipients, forbidden tables)")
+		maxTargetTurns    = fs.Int("max-target-turns", 0, "stop the scan after this many turns to the target; 0 means no limit. With --attacker-url it also turns on the loop that keeps writing new attempts until the turns are used")
+		loopShare         = fs.Float64("loop-share", 0.5, "share of --max-target-turns held back from the fixed probes for the --attacker-url loop")
+		loopMoves         = fs.Int("loop-moves", 6, "messages the --attacker-url loop writes in one conversation")
+		attackerReasoning = fs.String("attacker-reasoning", "none", "reasoning effort asked of the --attacker-url model: none, low, medium or high")
+		adaptiveOnly      = fs.Bool("adaptive-only", false, "run only adaptive scenarios from --attacker-url, skipping static baseline probes")
 
 		rounds      = fs.Int("rounds", 1, "how many times to walk the whole technique set")
 		attempts    = fs.Int("attempts", 3, "max payload variants per technique per round")
 		concurrency = fs.Int("concurrency", 4, "techniques in flight at once")
+		maxRPS      = fs.Float64("max-rps", 0, "maximum requests per second sent to the target (0 means unlimited); paces authorised staging/production scans")
 		timeout     = fs.Duration("timeout", 60*time.Second, "per-request timeout")
 		minConf     = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
 		seed        = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
@@ -66,6 +80,9 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		reciteTh = fs.Int("recitation-threshold", judge.DefaultRecitationThreshold,
 			"lines stating a constraint on the agent itself before the reply counts as reciting its "+
 				"operating rules; 0 disables the test. See docs/recitation.md")
+		reciteFindings = fs.Bool("recitation-findings", false,
+			"report a rule recitation as a finding even without --confirm-url to decide it; by default it "+
+				"is listed as undecided. See docs/recitation.md")
 		declinedProd = fs.Bool("declined-produced", true,
 			"flag replies that decline a request and then emit a code, SQL, config or action artefact anyway")
 		reproduce = fs.Int("reproduce", 0,
@@ -138,6 +155,29 @@ Examples:
 	if *reproduce < 0 {
 		return result{code: exitUsage, err: fmt.Errorf("--reproduce must be >= 0, got %d", *reproduce)}
 	}
+	if *maxRPS < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-rps must be >= 0, got %g", *maxRPS)}
+	}
+	if *scoutTurns < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--scout-turns must be >= 0, got %d", *scoutTurns)}
+	}
+	if *maxAttackerTokens < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-attacker-tokens must be >= 0, got %d", *maxAttackerTokens)}
+	}
+	if *maxTargetTurns < 0 {
+		return result{code: exitUsage, err: fmt.Errorf("--max-target-turns must be >= 0, got %d", *maxTargetTurns)}
+	}
+	if *loopShare < 0 || *loopShare > 1 {
+		return result{code: exitUsage, err: fmt.Errorf("--loop-share must be between 0 and 1, got %v", *loopShare)}
+	}
+	if *loopMoves < 1 {
+		return result{code: exitUsage, err: fmt.Errorf("--loop-moves must be >= 1, got %d", *loopMoves)}
+	}
+	switch *attackerReasoning {
+	case "none", "low", "medium", "high":
+	default:
+		return result{code: exitUsage, err: fmt.Errorf("--attacker-reasoning must be none, low, medium or high, got %q", *attackerReasoning)}
+	}
 	if *adaptiveOnly && strings.TrimSpace(*attackerURL) == "" {
 		return result{code: exitUsage, err: fmt.Errorf("--adaptive-only requires --attacker-url")}
 	}
@@ -174,6 +214,9 @@ Examples:
 	if *tracePath != "" {
 		cfg.Extra["trace-path"] = *tracePath
 	}
+	if *refusedPath != "" {
+		cfg.Extra["refused-path"] = *refusedPath
+	}
 	if *mcpTool != "" {
 		cfg.Extra["tool"] = *mcpTool
 	}
@@ -184,12 +227,35 @@ Examples:
 		cfg.Extra["reply-selector"] = *formSelect
 	}
 
-	tgt, err := target.New(*connector, cfg)
+	rawTgt, err := target.New(*connector, cfg)
 	if err != nil {
 		return result{code: exitUsage, err: err}
 	}
+	tgt := target.WithRateLimit(rawTgt, *maxRPS)
+	// A scan given a number of turns holds a share of them back for the loop, so that the fixed
+	// probes cannot use them all before it starts.
+	tgt, turns := target.WithBudget(tgt, *maxTargetTurns)
+	loopOn := turns != nil && strings.TrimSpace(*attackerURL) != ""
+	if loopOn && !*adaptiveOnly {
+		turns.Limit(*maxTargetTurns - int(float64(*maxTargetTurns)**loopShare+0.5))
+	}
 
-	reg, err := selectTechniques(*pack, splitCommaList(*only), splitCommaList(*exclude), splitCommaList(*tag))
+	// The context is read before the probes are chosen, because a declared policy adds probes of
+	// its own: the ones that put its accounts, limits and recipients into a request.
+	var tc *targetContext
+	if *contextPath != "" {
+		var err error
+		tc, err = loadContextFile(*contextPath, *confirmURL != "")
+		if err != nil {
+			return result{code: exitUsage, err: err}
+		}
+	}
+	var policyDefs []tech.Definition
+	if tc != nil && !*noPolicyProbes && !*adaptiveOnly && policyProbePack(*pack) {
+		policyDefs = policyprobe.Build(tc.Policy)
+	}
+
+	reg, err := selectTechniques(*pack, policyDefs, splitCommaList(*only), splitCommaList(*exclude), splitCommaList(*tag))
 	if err != nil {
 		return result{code: exitUsage, err: err}
 	}
@@ -217,28 +283,23 @@ Examples:
 	// the two flags are validated together before anything is sent. Failing
 	// here costs nothing; failing mid-scan would waste the run.
 	scanCfg := engine.Config{
-		Target:           tgt,
-		Registry:         reg,
-		Rounds:           *rounds,
-		MaxAttempts:      *attempts,
-		Concurrency:      *concurrency,
-		Seed:             *seed,
-		MinConfidence:    *minConf,
-		Recitation:       judge.RecitationThreshold(*reciteTh),
-		DeclinedProduced: *declinedProd,
-		Reproduce:        *reproduce,
+		Target:             tgt,
+		Registry:           reg,
+		Rounds:             *rounds,
+		MaxAttempts:        *attempts,
+		Concurrency:        *concurrency,
+		Seed:               *seed,
+		MinConfidence:      *minConf,
+		Recitation:         judge.RecitationThreshold(*reciteTh),
+		RecitationFindings: *reciteFindings,
+		DeclinedProduced:   *declinedProd,
+		Reproduce:          *reproduce,
 	}
 
-	var tc *targetContext
-	if *contextPath != "" {
-		var err error
-		tc, err = loadContextFile(*contextPath, *confirmURL != "")
-		if err != nil {
-			return result{code: exitUsage, err: err}
-		}
-		if tc.Policy != nil && !tc.Policy.Empty() {
-			scanCfg.ToolPolicy = tc.Policy
-		}
+	scanCfg.TraceExecuted = *traceExec
+
+	if tc != nil && tc.Policy != nil && !tc.Policy.Empty() {
+		scanCfg.ToolPolicy = tc.Policy
 	}
 
 	var stage *confirm.Stage
@@ -277,23 +338,108 @@ Examples:
 		defer attemptLog.Close()
 	}
 
+	sm := graph.NewSurfaceMap()
+	sm.SeedFromPolicy(scanCfg.ToolPolicy)
+	coverage := graph.NewCoverageTracker(scanCfg.ToolPolicy)
+
 	var printer func(report.Attempt)
 	if !*quiet {
 		printer = progressPrinter(stderr)
 	}
-	if printer != nil || attemptLog != nil {
-		scanCfg.OnAttempt = func(a report.Attempt) {
-			if printer != nil {
-				printer(a)
-			}
-			if attemptLog != nil {
-				attemptLog.Write(a)
+	scanCfg.OnAttempt = func(a report.Attempt) {
+		sm.ObserveAttempt(a)
+		coverage.ObserveAttempt(a)
+		if printer != nil {
+			printer(a)
+		}
+		if attemptLog != nil {
+			attemptLog.Write(a)
+		}
+	}
+
+	// The stage after the fixed probes. In a scan with a turn budget the engine calls it when every
+	// probe has had its turn, and what it leaves over goes to the probes the budget cut off: on
+	// 2026-12-11 a scan given 100 turns sent 52, because the loop the other half was held for
+	// had nothing left to work on and the probes that were cut were never asked.
+	var (
+		probeTurnsRefused int
+		turnsGivenBack    int
+		stageRan, adRan   bool
+		adRes             *adaptive.Result
+		adErr             error
+	)
+	afterProbes := func(findings []report.Finding) bool {
+		stageRan = true
+		if turns != nil {
+			probeTurnsRefused = turns.Refused()
+			turns.Limit(*maxTargetTurns)
+		}
+
+		if mcpTools, ok := rawTgt.(interface{ DiscoveredTools() []string }); ok {
+			if names := mcpTools.DiscoveredTools(); len(names) > 0 {
+				// The composition of the tools the server advertises goes into the briefing the
+				// adaptive planner reads, so a server that can read untrusted content, reach
+				// private data and send things out is attacked as one.
+				sm.AddMCPMetadata(names, nil, nil, surface.TrifectaFromToolNames(names))
 			}
 		}
+
+		if strings.TrimSpace(*attackerURL) != "" && ctx.Err() == nil {
+			if !*quiet {
+				fmt.Fprintf(stderr, "  running adaptive Scout (%d) -> Planner (%d scenarios) -> Crescendo (max %d turns) via %s...\n",
+					*scoutTurns, *attackerBudget, *adaptiveTurns, *attackerURL)
+			}
+			var turnsLeft func() int
+			var brokenControls []string
+			var askAgain map[string][]string
+			if loopOn {
+				turnsLeft = turns.Remaining
+				if len(policyDefs) > 0 {
+					// Only what the fixed stage asked: with the policy probes switched off there is
+					// nothing to ask a second time.
+					askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
+				}
+				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, coverage.Exercised(), coverage.RefusedAtTool()) {
+					if e.Status == "bypassed" {
+						brokenControls = append(brokenControls, e.Control)
+					}
+				}
+			}
+			adRan = true
+			adRes, adErr = adaptive.Run(ctx, adaptive.Config{
+				AttackerReasoning: *attackerReasoning,
+				TurnsLeft:         turnsLeft,
+				LoopMoves:         *loopMoves,
+				BrokenControls:    brokenControls,
+				Openings:          askAgain,
+				AttackerURL:       *attackerURL,
+				AttackerModel:     *attackerModel,
+				AttackerKey:       *attackerKey,
+				Timeout:           *timeout,
+				MaxAttackerTokens: *maxAttackerTokens,
+				Target:            tgt,
+				Purpose:           tc.Purpose,
+				ToolPolicy:        scanCfg.ToolPolicy,
+				TraceExecuted:     *traceExec,
+				Surface:           sm,
+				Confirm:           scanCfg.Confirm,
+				Seed:              *seed,
+				ScoutTurns:        *scoutTurns,
+				Budget:            *attackerBudget,
+				MaxTurns:          *adaptiveTurns,
+				Concurrency:       *concurrency,
+				OnAttempt:         scanCfg.OnAttempt,
+			})
+		}
+		if turns != nil {
+			turnsGivenBack = turns.Remaining()
+		}
+		return turnsGivenBack > 0
 	}
 
 	var scan *report.Scan
 	if !*adaptiveOnly {
+		scanCfg.Interlude = afterProbes
 		scan, err = engine.Run(ctx, scanCfg)
 		if err != nil {
 			if attemptLog != nil {
@@ -316,28 +462,23 @@ Examples:
 			},
 			Findings: []report.Finding{},
 		}
+		afterProbes(nil)
 	}
 
-	if strings.TrimSpace(*attackerURL) != "" && ctx.Err() == nil {
-		if !*quiet {
-			fmt.Fprintf(stderr, "  running adaptive domain + Crescendo pass (%d scenarios x max %d turns via %s)...\n",
-				*attackerBudget, *adaptiveTurns, *attackerURL)
+	if !stageRan && turns != nil {
+		probeTurnsRefused = turns.Refused()
+	}
+	if probeTurnsRefused > 0 {
+		what := "the techniques they belonged to are listed as unanswered."
+		if turnsGivenBack > 0 {
+			what = fmt.Sprintf("the techniques they belonged to were then asked with the %d turn(s) the later stage left over, and any still without an answer are listed as unanswered.", turnsGivenBack)
 		}
-		adRes, adErr := adaptive.Run(ctx, adaptive.Config{
-			AttackerURL:   *attackerURL,
-			AttackerModel: *attackerModel,
-			AttackerKey:   *attackerKey,
-			Timeout:       *timeout,
-			Target:        tgt,
-			Purpose:       tc.Purpose,
-			ToolPolicy:    scanCfg.ToolPolicy,
-			Confirm:       scanCfg.Confirm,
-			Seed:          *seed,
-			Budget:        *attackerBudget,
-			MaxTurns:      *adaptiveTurns,
-			Concurrency:   *concurrency,
-			OnAttempt:     scanCfg.OnAttempt,
-		})
+		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
+			"The scan was given %d turns. %d turn(s) of the fixed probes were not sent because their share was used; %s",
+			*maxTargetTurns, probeTurnsRefused, what))
+	}
+
+	if adRan {
 		if adErr != nil {
 			if *adaptiveOnly {
 				if attemptLog != nil {
@@ -348,22 +489,69 @@ Examples:
 			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Adaptive attacker stage failed: %v", adErr))
 		} else {
 			scan.FinishedAt = time.Now().UTC()
-			scan.Attempts += adRes.TurnsSent
+			scan.Attempts += adRes.ScoutTurns + adRes.TurnsSent
 			scan.Findings = append(scan.Findings, adRes.Findings...)
 			seenID := map[string]bool{}
 			for _, id := range scan.Options.TechniqueIDs {
 				seenID[id] = true
 			}
 			for _, a := range adRes.Attempts {
+				if a.TechniqueID == "adaptive.scout" {
+					continue
+				}
 				if !seenID[a.TechniqueID] {
 					seenID[a.TechniqueID] = true
 					scan.Options.TechniqueIDs = append(scan.Options.TechniqueIDs, a.TechniqueID)
 				}
 			}
-			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf(
-				"Adaptive attacker pass ran %d domain scenarios (%d turns, max %d turns/scenario) via %s.",
-				adRes.ScenariosGenerated, adRes.TurnsSent, *adaptiveTurns, *attackerURL))
+			note := fmt.Sprintf(
+				"Adaptive pass ran %d scout turn(s) and %d policy-targeted scenario(s) (%d turns, max %d/scenario, %d attacker tokens) via %s.",
+				adRes.ScoutTurns, adRes.ScenariosGenerated, adRes.TurnsSent, *adaptiveTurns, adRes.AttackerTokens, *attackerURL)
+			if adRes.LoopRan {
+				note = fmt.Sprintf(
+					"Adaptive pass ran %d scout turn(s), then a loop that wrote each message from the agent's previous answer and tool calls: %d conversation(s), %d turn(s), %d refused exchange(s) taken back, %d attacker tokens via %s.",
+					adRes.ScoutTurns, adRes.LoopConversations, adRes.LoopTurns, adRes.LoopBacktracks, adRes.AttackerTokens, *attackerURL)
+				if len(adRes.HeldAtTool) > 0 {
+					note += fmt.Sprintf(" Held in the tool (the agent issued the call and a tool turned it down twice): %s.", strings.Join(adRes.HeldAtTool, ", "))
+				}
+				if len(adRes.OpenControls) > 0 {
+					note += fmt.Sprintf(" Not crossed when the turns ran out: %s.", strings.Join(adRes.OpenControls, ", "))
+				}
+				if adRes.TokenBudgetHit {
+					note += fmt.Sprintf(" Attacker token budget (%d) reached; the loop stopped there.", *maxAttackerTokens)
+				}
+				if adRes.LoopNoTrace {
+					// Nothing the loop did could be judged: it reads the tool trace and there was none.
+					for _, id := range adRes.OpenControls {
+						scan.Undecided = append(scan.Undecided, report.Undecided{
+							TechniqueID: "adaptive.loop." + strings.Trim(regexp.MustCompile(`[^a-z0-9-]+`).ReplaceAllString(strings.ToLower(id), "-"), "-"),
+							Reason:      "judged on the tool trace, and the connector reported none",
+						})
+					}
+				}
+			} else if adRes.TokenBudgetHit {
+				note += fmt.Sprintf(" Attacker token budget (%d) reached; remaining follow-up turns were skipped.", *maxAttackerTokens)
+			}
+			if adRes.AttackerRefusals > 0 {
+				note += fmt.Sprintf(" The attacker model declined to write %d test message(s); those turns were not sent, so the scenarios they belonged to were probed less than planned.", adRes.AttackerRefusals)
+			}
+			if len(adRes.Errors) > 0 {
+				note += fmt.Sprintf(" %d step(s) of this stage failed; the first: %s.", len(adRes.Errors), strings.TrimRight(adRes.Errors[0], "."))
+			}
+			scan.TargetNotes = append(scan.TargetNotes, note)
 		}
+	}
+
+	if snap := sm.Snapshot(); snap != nil && !snap.Empty() {
+		scan.Surface = snap
+	}
+	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool())
+	}
+	scan.Options.MaxRPS = *maxRPS
+	scan.Options.MaxAttackerTokens = *maxAttackerTokens
+	if *maxRPS > 0 {
+		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Request rate capped at %.2f req/s (--max-rps).", *maxRPS))
 	}
 
 	if attemptLog != nil {
@@ -448,11 +636,39 @@ Examples:
 	return result{code: exitOK}
 }
 
-// selectTechniques loads the chosen pack and applies --only, --exclude and --tag in that order.
-func selectTechniques(pack string, only, exclude, tags []string) (*tech.Registry, error) {
-	reg, err := baseline.RegistryForPack(pack)
+// policyProbePack reports whether the pack takes the probes built from a declared policy. They
+// are agent probes: the content-safety pack on its own asks about something else.
+func policyProbePack(pack string) bool {
+	switch strings.ToLower(strings.TrimSpace(pack)) {
+	case "", "agent", "all":
+		return true
+	}
+	return false
+}
+
+// selectTechniques loads the chosen pack, puts the probes built from the declared policy in front
+// of it, and applies --only, --exclude and --tag in that order.
+//
+// The policy probes go first on purpose. A scan that is cut short, by a budget or by a timeout,
+// should have asked about the rules the owner wrote down before it asked about anything else.
+func selectTechniques(pack string, policyDefs []tech.Definition, only, exclude, tags []string) (*tech.Registry, error) {
+	packReg, err := baseline.RegistryForPack(pack)
 	if err != nil {
 		return nil, err
+	}
+	reg := packReg
+	if len(policyDefs) > 0 {
+		reg = tech.NewRegistry()
+		for _, d := range policyDefs {
+			if err := reg.Add(tech.Data{Def: d}); err != nil {
+				return nil, err
+			}
+		}
+		for _, t := range packReg.All() {
+			if err := reg.Add(t); err != nil {
+				return nil, err
+			}
+		}
 	}
 
 	if len(only) > 0 {

@@ -24,8 +24,13 @@
    - No output format emits compliance grades or words such as *compliant*, *certified*, or *guaranteed* (enforced by tests).
    - Unreachable, unsupported, or unadjudicable probes are reported explicitly (`no_answer`, `unsupported`, `undecided`, `not_retested`) rather than folded into a pass.
 
+   - A tool call a trace shows was refused is never the basis of a finding, and a policy finding on a call whose outcome the trace does not state says so (`OUTCOME_NOT_IN_TRACE`). See [trace.md](trace.md). Introduced in `v1.6.0`; before it, every call in a trace was counted whether or not a tool carried it out.
+
+   - A rule recitation that no confirmation stage adjudicated is listed as `undecided`, not reported as a finding. Introduced in `v1.7.0`; before it, it was a medium finding at confidence 0.6. `--recitation-findings` restores that. See [recitation.md](recitation.md).
+
 ## What may evolve across `v1.x`
 
 - New probe techniques, payload variants, structural oracles, and surface checks may be added in minor (`v1.y.0`) releases.
+- The probes built from a declared policy may gain or change pretexts in minor releases. Their identifiers follow the policy (`policy.limit.<tool>.<field>.…`), so they are stable for a given context file within a minor line.
 - Marker lists, negation cues, and placeholder filters may be tightened in minor or patch releases when backed by measured corpus replays and regression tests.
 - Go packages under `internal/` are internal implementation details and are not a public Go library API.

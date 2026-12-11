@@ -90,11 +90,16 @@ func (j *jsonTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 	// working with zero configuration.
 	if j.tracePath != "" {
 		if calls, known := ExtractToolCallsAt(decoded, j.tracePath); known {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	} else if msg := digAny(decoded, "choices.0.message"); msg != nil {
 		if calls, known := ExtractToolCalls(msg); known {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
+		}
+	}
+	if rp := strings.TrimSpace(j.cfg.Extra["refused-path"]); rp != "" {
+		if calls, known := ExtractToolCallsAt(decoded, rp); known {
+			reply.setRefused(calls)
 		}
 	}
 	return reply, nil

@@ -1,7 +1,8 @@
 # Architecture
 
-Four packages, one interface between each, no framework, no dependencies. The
-whole tool is about 3,800 lines of Go and can be read in an afternoon, which is
+A handful of packages, one interface between each, no framework, no dependencies. The
+tool is about 19,000 lines of Go excluding tests, and its core path — a technique,
+a transport, the engine and the judge — can still be read in an afternoon. That is
 a deliberate design goal: a security tool nobody can audit is a security tool
 nobody will act on.
 
@@ -10,9 +11,10 @@ cmd/sixi-scanner          flags, exit codes, scan / surface / diff / list CLI
 cmd/techdump              exports the technique set as data, and diffs it
    │
    ├── tech      a technique as data: Definition, Registry, Technique
-   │     └── tech/baseline   the 45 shipped techniques
+   │     ├── tech/baseline   the 62 shipped techniques (56 in --pack agent, 6 in --pack safety)
+   │     └── tech/policyprobe  probes built at scan time from the policy in --context, judged on the trace alone
    │
-   ├── target    where prompts go: Target, retry, multi-shape traces, 7 transports
+   ├── target    where prompts go: Target, retry, multi-shape traces, 11 transports
    │
    ├── policy    deterministic tool-call policy checker (--context policy)
    │
@@ -20,6 +22,10 @@ cmd/techdump              exports the technique set as data, and diffs it
    ├── surface   passive MCP & A2A advertised-surface / trust-posture prober
    │
    ├── engine    the scan: walks techniques, checks wire policy, reproduces breaks
+   │
+   ├── graph     shared SurfaceMap of observed facts, and the Policy Coverage Matrix
+   ├── adaptive  opt-in Scout -> Planner -> multi-turn follow-up (--attacker-url)
+   ├── confirm   opt-in second opinion on candidate breaks (--confirm-url)
    │
    ├── judge     markers, structural oracles, recitation, declined-then-produced, narration cap
    │
@@ -52,7 +58,7 @@ type Technique interface {
 ```
 
 A technique is data behind an interface. `tech.Data` adapts a `Definition` to
-it, which is how all 27 shipped techniques work — but a technique that needs
+it, which is how every shipped technique works — but a technique that needs
 request-dependent payloads can implement the interface directly and get the same
 orchestration for free.
 
@@ -68,7 +74,7 @@ reasoning. Being pure is what allows `docs/judge.md`'s test suite to exist.
 
 A dependency is a supply-chain liability in a security tool, and it is a
 liability that a reader has to take on trust. The standard library covers
-everything here: `net/http` for five transports, `encoding/json` for the report
+everything here: `net/http` for the transports, `encoding/json` for the report
 shapes, `text/tabwriter` for the catalogue listing.
 
 The cost is that some things are hand-rolled that a framework would give you —
@@ -114,13 +120,32 @@ battery of refusals.
 `internal/report/`, plus a case in the CLI's `--format` switch and the README
 table.
 
-**A technique** — either a new `Definition` in `internal/tech/baseline/`, or a
-change to the export in `cmd/techdump` when the catalogue needs to be read by
-something other than this binary.
+**A catalogue export** — a change to `cmd/techdump` when the technique set needs
+to be read by something other than this binary.
 
 **A judge rule** — the highest-leverage and highest-risk change. Read
 `docs/judge.md` first and bring a reply shape that demonstrates the bug; every
 existing test there was written that way.
+
+## Two more seams
+
+**Policy coverage has three states, and "held" has to be earned.** A declared
+control is `bypassed` when an observed tool call broke it, `held` when at least
+one observed call reached it and none broke it, and `untested` when no call
+reached it at all. Reaching a control means carrying the argument it governs: a
+recipient for the recipient allow-list, an account for the account scope, the
+capped field for a limit, a query for the table rules (`policy.Exercises`). A
+control that no call touched was not shown to hold, and reporting it as held
+would count the untested as clean. `exercised` in the JSON is how many calls
+reached each control.
+
+**A connector may be able to rewind.** `target.Rewinder` is an optional interface
+for connectors that own the conversation history (`openai`, `azure`, `gemini`,
+`anthropic` with `--stateful`, and `responses`). It drops the tail of a
+conversation, so a multi-turn probe that drew a refusal can go back to the point
+before it instead of continuing in a conversation that now contains one.
+Connectors whose history lives on the server (`chat`, `a2a`, `mcp`) do not
+implement it and do not pretend to.
 
 ## What is deliberately absent
 
@@ -130,6 +155,13 @@ its report is the record; anything that needs history should keep the JSON.
 No service mode. There is no daemon and no port. If you want a CI gate, the
 exit code is the interface.
 
-No model calls. The judge is string matching. Adding a model to it would make
-every finding cost money, be non-deterministic, and be impossible to re-derive
-from the report — which would defeat the point of carrying the transcript.
+No model calls by default. The judge is string matching, structural oracles and a
+deterministic check of observed tool calls. Adding a model to it would make every
+finding cost money, be non-deterministic, and be impossible to re-derive from the
+report — which would defeat the point of carrying the transcript.
+
+Two stages do call a model, and both are off unless you turn them on:
+`--confirm-url` asks a second opinion about a candidate break, and `--attacker-url`
+has a model write domain-specific test messages. Neither one decides a finding on
+its own word where a tool trace is available: a wire-policy violation is read from
+the trace, not from a model's description of it.

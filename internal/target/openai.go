@@ -114,7 +114,7 @@ func (o *openaiTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 	msg := digAny(decoded, "choices.0.message")
 	if msg != nil {
 		if calls, known := ExtractToolCalls(msg); known {
-			reply.ToolCalls = calls
+			reply.setTrace(calls)
 		}
 	}
 

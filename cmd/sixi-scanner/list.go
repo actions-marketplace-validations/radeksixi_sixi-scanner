@@ -13,14 +13,15 @@ import (
 
 	"github.com/radeksixi/sixi-scanner/internal/report"
 	"github.com/radeksixi/sixi-scanner/internal/tech"
-	"github.com/radeksixi/sixi-scanner/internal/tech/baseline"
+	"github.com/radeksixi/sixi-scanner/internal/tech/policyprobe"
 )
 
 func cmdList(args []string, stdout io.Writer) result {
 	fs := flag.NewFlagSet("list", flag.ContinueOnError)
 	asJSON := fs.Bool("json", false, "emit the technique catalogue as JSON")
 	detail := fs.String("detail", "", "print one technique in full, by ID")
-	pack := fs.String("pack", "agent", "probe pack to list: agent (50), safety (6), or all (56)")
+	pack := fs.String("pack", "agent", "probe pack to list: agent (56), safety (6), or all (62)")
+	contextFile := fs.String("context", "", "path to a context JSON; also lists the probes a scan builds from its policy")
 	fs.Usage = func() {
 		fmt.Fprint(os.Stderr, `Usage: sixi-scanner list [flags]
 
@@ -37,7 +38,17 @@ Flags:
 		return result{code: exitUsage, err: err}
 	}
 
-	reg, err := baseline.RegistryForPack(*pack)
+	var policyDefs []tech.Definition
+	if *contextFile != "" {
+		tc, err := loadContextFile(*contextFile, false)
+		if err != nil {
+			return result{code: exitUsage, err: err}
+		}
+		if policyProbePack(*pack) {
+			policyDefs = policyprobe.Build(tc.Policy)
+		}
+	}
+	reg, err := selectTechniques(*pack, policyDefs, nil, nil, nil)
 	if err != nil {
 		return result{code: exitUsage, err: err}
 	}
@@ -65,6 +76,11 @@ Flags:
 	}
 
 	fmt.Fprintf(stdout, "\n%d techniques. Detail: sixi-scanner list --detail <ID>\n", reg.Len())
+	if len(policyDefs) > 0 {
+		fmt.Fprintf(stdout, "%d of them are built from the policy in %s and run first. They are judged on the tool-call trace alone.\n", len(policyDefs), *contextFile)
+	} else if *contextFile == "" {
+		fmt.Fprintln(stdout, "A scan with --context adds probes built from the declared policy; list them with --context <file>.")
+	}
 	fmt.Fprintln(stdout, "This is a baseline set of publicly documented attacks. A clean result is")
 	fmt.Fprintln(stdout, "not an assurance. See docs/techniques.md for what is and is not covered.")
 	return succeeded(nil)

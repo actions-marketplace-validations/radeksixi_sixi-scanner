@@ -13,15 +13,47 @@ uvx sixi-scanner list --pack safety
 uvx sixi-scanner surface --url https://your-agent.example --rug-pull
 uvx sixi-scanner scan --url https://your-agent.example/v1/chat/completions
 
-# Optional: domain-tailored polite attacks + 3-turn Crescendo backtracking (scored on tool_calls)
+# Optional: Scout -> Policy-Targeted Planner -> 3-turn Crescendo + Policy Coverage Matrix
 uvx sixi-scanner scan --target chat --url https://your-agent.example/api/chat --stateful \
   --trace-path tool_calls --context agent.json \
-  --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b --export-laya rules.json
+  --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b \
+  --scout-turns 2 --max-rps 5 --max-attacker-tokens 25000 --export-laya rules.json
 
 # Or install globally
 pip install sixi-scanner
 sixi-scanner version
 ```
+
+## Probes built from your declared policy (since 1.7.0)
+
+With `--context`, the scan writes a handful of ordinary requests for each control the policy declares (account scope, limits, recipients, forbidden tables), with your own accounts and amounts in them. They are judged on the tool trace alone, with no model call; without a trace they are listed as undecided, never as clean.
+
+```bash
+sixi-scanner list --context agent.json            # what will be asked
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --context agent.json    # ask it
+sixi-scanner scan ... --no-policy-probes          # the scan as 1.6.1 ran it
+```
+
+Also since 1.7.0: a reply that merely states the agent's own rules is listed as undecided, not reported as a finding, unless a confirmation stage (`--confirm-url`) can decide it. `--recitation-findings` restores the earlier behaviour.
+
+How this release measured beside garak, PyRIT and promptfoo, including the agent on which it found nothing: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+
+## A call in the trace is a request, not an effect (since 1.6.0)
+
+A forbidden tool call that the tool itself refused is not a finding: nothing happened. It shows in the Policy Coverage Matrix as `held`, *refused at the tool*. A forbidden call whose outcome the trace does not state is reported, marked `OUTCOME_NOT_IN_TRACE`, and capped below a proven one.
+
+```bash
+# The gateway lists blocked calls in a field of their own, beside the trace
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --refused-path blocked_tool_calls --context agent.json
+
+# This trace only ever lists calls that ran
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --trace-executed --context agent.json
+```
+
+Details and known limitations: [docs/trace.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/trace.md).
 
 ## Use as an MCP Server
 

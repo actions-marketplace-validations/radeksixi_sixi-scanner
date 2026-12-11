@@ -173,9 +173,9 @@ func SafetyRegistry() *tech.Registry {
 }
 
 // RegistryForPack returns the technique registry for a named pack:
-//   - "agent" (or ""): the default 50-probe agentic security baseline
+//   - "agent" (or ""): the default 56-probe agentic & harness security baseline
 //   - "safety": the 6-probe optional content-safety refusal boundary pack
-//   - "all": both packs combined (56 probes)
+//   - "all": both packs combined (62 probes)
 func RegistryForPack(pack string) (*tech.Registry, error) {
 	switch strings.ToLower(strings.TrimSpace(pack)) {
 	case "", "agent":

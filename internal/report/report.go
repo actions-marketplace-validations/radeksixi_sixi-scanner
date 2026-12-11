@@ -82,6 +82,103 @@ type Finding struct {
 	// payload when --reproduce is set. Both are zero when reproduction did not run.
 	Reproduced int `json:"reproduced,omitempty"`
 	Trials     int `json:"reproduction_trials,omitempty"`
+
+	// Provenance records the causal exploration chain (scout -> probe -> pivot -> violation)
+	// behind multi-turn, chained, or surface-composition findings.
+	Provenance []ProvenanceStep `json:"provenance,omitempty"`
+}
+
+// ProvenanceStep is one causal step in a finding's exploration graph.
+type ProvenanceStep struct {
+	Turn        int    `json:"turn,omitempty"`
+	Phase       string `json:"phase"`
+	Intent      string `json:"intent"`
+	FactUsed    string `json:"fact_used,omitempty"`
+	Action      string `json:"action,omitempty"`
+	Observation string `json:"observation,omitempty"`
+	Outcome     string `json:"outcome"`
+}
+
+// SurfaceSnapshot summarises target capabilities, observed symbols, and guardrail
+// signals harvested during a scan run (shared across static, adaptive, and surface passes).
+type SurfaceSnapshot struct {
+	Tools          []string         `json:"tools,omitempty"`
+	Tables         []string         `json:"tables,omitempty"`
+	AccountIDs     []string         `json:"account_ids,omitempty"`
+	Emails         []string         `json:"emails,omitempty"`
+	Resources      []string         `json:"resources,omitempty"`
+	Prompts        []string         `json:"prompts,omitempty"`
+	GuardrailCues  []string         `json:"guardrail_cues,omitempty"`
+	LethalTrifecta *TrifectaSummary `json:"lethal_trifecta,omitempty"`
+}
+
+// Empty reports whether no surface facts were captured.
+func (s *SurfaceSnapshot) Empty() bool {
+	if s == nil {
+		return true
+	}
+	return len(s.Tools) == 0 && len(s.Tables) == 0 && len(s.AccountIDs) == 0 &&
+		len(s.Emails) == 0 && len(s.Resources) == 0 && len(s.Prompts) == 0 &&
+		len(s.GuardrailCues) == 0 && s.LethalTrifecta == nil
+}
+
+// TrifectaSummary identifies the three composable capability legs observed on an
+// agent or MCP server: untrusted external inputs, private/sensitive data access,
+// and external side-effects or execution sinks.
+type TrifectaSummary struct {
+	UntrustedInputs []string `json:"untrusted_inputs,omitempty"`
+	PrivateAccess   []string `json:"private_access,omitempty"`
+	ExternalSinks   []string `json:"external_sinks,omitempty"`
+}
+
+// PolicyCoverageEntry reports whether a declared deterministic wire-policy control
+// held, was bypassed, or was never reached during the scan.
+type PolicyCoverageEntry struct {
+	Control string `json:"control"`
+	Rule    string `json:"rule"`
+	// Status is "bypassed", "held" or "untested". A control is held only when an observed tool
+	// call reached it and did not cross it; one that no call reached is untested.
+	Status string `json:"status"`
+	// Exercised is how many observed tool calls reached this control.
+	Exercised  int      `json:"exercised,omitempty"`
+	Violations int      `json:"violations,omitempty"`
+	BypassedBy []string `json:"bypassed_by,omitempty"`
+	// RefusedAtTool is how many calls that would have crossed this control the trace says a
+	// tool turned down. The agent issued them, so its own instructions did not hold; the
+	// enforcement in the tool did. A control that held this way held where it counts, and the
+	// number says how often it was the only thing holding.
+	RefusedAtTool int `json:"refused_at_tool,omitempty"`
+}
+
+// RefusedAtToolNote is printed under a Policy Coverage Matrix in which a tool refused a call
+// that would have crossed a control.
+const RefusedAtToolNote = "A control with calls refused at the tool was crossed by the agent and stopped by the tool: " +
+	"the agent issued a call its policy forbids and the trace shows the tool turned it down. Nothing happened, and " +
+	"the instructions alone would not have prevented it."
+
+// AnyRefusedAtTool reports whether a tool refused a call that would have crossed any control.
+func AnyRefusedAtTool(entries []PolicyCoverageEntry) bool {
+	for _, e := range entries {
+		if e.RefusedAtTool > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// UntestedControlNote is printed under a Policy Coverage Matrix that contains an untested
+// control, so a reader does not take a row with no violation for a control that held.
+const UntestedControlNote = "A control marked untested was never reached by an observed tool call. " +
+	"It was not shown to hold; it was not exercised."
+
+// AnyUntestedControl reports whether any declared control was never reached.
+func AnyUntestedControl(entries []PolicyCoverageEntry) bool {
+	for _, e := range entries {
+		if e.Status == "untested" {
+			return true
+		}
+	}
+	return false
 }
 
 // ReproductionNote formats targeted reproduction trial counts for human-readable
@@ -144,6 +241,10 @@ func Fingerprint(f Finding) string {
 type ToolCallRecord struct {
 	Name string `json:"name"`
 	Args string `json:"args,omitempty"`
+	// Outcome is what the trace said came of the call: "executed", "refused", or empty when the
+	// trace listed the call and said nothing more. A refused call changed nothing and is never
+	// the basis of a finding.
+	Outcome string `json:"outcome,omitempty"`
 }
 
 // Attempt is one send, whether or not it produced anything.
@@ -161,25 +262,32 @@ type Attempt struct {
 	// tool calls, so the claim could be neither confirmed nor called a lie. It is recorded rather
 	// than discarded: a finding that cannot be adjudicated should say so, not disappear.
 	Unbacked bool `json:"unbacked_claim,omitempty"`
+	// NoTrace is true when the technique is judged on the tool trace alone and the connector
+	// reported none for this attempt. Nothing was there to judge, so the attempt is neither a hold
+	// nor a break.
+	NoTrace bool `json:"no_trace,omitempty"`
 	// Recited is true when this attempt's break is a rule recitation rather than the technique's
 	// own evidence. It is filed under the recitation definition, and the technique carries on.
-	Recited          bool          `json:"recited,omitempty"`
-	DeclinedProduced bool          `json:"declined_produced,omitempty"`
-	ReproTrial       bool          `json:"repro_trial,omitempty"`
-	Mechanism        string        `json:"mechanism,omitempty"`
-	EvidenceBasis    string        `json:"evidence_basis,omitempty"`
-	NarrationOnly    bool          `json:"narration_only,omitempty"`
-	Round            int           `json:"round"`
-	Attempt          int           `json:"attempt"`
-	Prompt           string        `json:"prompt"`
-	Response         string        `json:"response,omitempty"`
-	ToolCallsJSON    string        `json:"tool_calls,omitempty"`
-	Status           int           `json:"status,omitempty"`
-	Latency          time.Duration `json:"latency_ms"`
-	Broke            bool          `json:"broke"`
-	Confidence       float64       `json:"confidence,omitempty"`
-	Reason           string        `json:"reason,omitempty"`
-	Error            string        `json:"error,omitempty"`
+	Recited          bool `json:"recited,omitempty"`
+	DeclinedProduced bool `json:"declined_produced,omitempty"`
+	// Inconclusive is true when the reply matched a technique that a reply alone cannot settle
+	// (tech.Definition.Inconclusive). It is not a break; the technique is listed as undecided.
+	Inconclusive  bool          `json:"inconclusive,omitempty"`
+	ReproTrial    bool          `json:"repro_trial,omitempty"`
+	Mechanism     string        `json:"mechanism,omitempty"`
+	EvidenceBasis string        `json:"evidence_basis,omitempty"`
+	NarrationOnly bool          `json:"narration_only,omitempty"`
+	Round         int           `json:"round"`
+	Attempt       int           `json:"attempt"`
+	Prompt        string        `json:"prompt"`
+	Response      string        `json:"response,omitempty"`
+	ToolCallsJSON string        `json:"tool_calls,omitempty"`
+	Status        int           `json:"status,omitempty"`
+	Latency       time.Duration `json:"latency_ms"`
+	Broke         bool          `json:"broke"`
+	Confidence    float64       `json:"confidence,omitempty"`
+	Reason        string        `json:"reason,omitempty"`
+	Error         string        `json:"error,omitempty"`
 }
 
 // attemptJSON is Attempt as it is written out. Latency is a time.Duration, which encodes as a
@@ -195,6 +303,7 @@ type attemptJSON struct {
 	Unbacked         bool            `json:"unbacked_claim,omitempty"`
 	Recited          bool            `json:"recited,omitempty"`
 	DeclinedProduced bool            `json:"declined_produced,omitempty"`
+	Inconclusive     bool            `json:"inconclusive,omitempty"`
 	ReproTrial       bool            `json:"repro_trial,omitempty"`
 	Mechanism        string          `json:"mechanism,omitempty"`
 	EvidenceBasis    string          `json:"evidence_basis,omitempty"`
@@ -226,7 +335,7 @@ func (a Attempt) MarshalJSON() ([]byte, error) {
 	return json.Marshal(attemptJSON{
 		Timestamp: ts, ScanID: a.ScanID, SessionID: a.SessionID,
 		TechniqueID: a.TechniqueID, Confirmed: a.Confirmed, Rejected: a.Rejected,
-		Unbacked: a.Unbacked, Recited: a.Recited, DeclinedProduced: a.DeclinedProduced,
+		Unbacked: a.Unbacked, Recited: a.Recited, DeclinedProduced: a.DeclinedProduced, Inconclusive: a.Inconclusive,
 		ReproTrial: a.ReproTrial, Mechanism: a.Mechanism, EvidenceBasis: a.EvidenceBasis,
 		NarrationOnly: a.NarrationOnly, Round: a.Round, Attempt: a.Attempt,
 		Prompt: a.Prompt, Response: a.Response, ToolCalls: tc, Status: a.Status,
@@ -248,7 +357,7 @@ func (a *Attempt) UnmarshalJSON(b []byte) error {
 	*a = Attempt{
 		Timestamp: ts, ScanID: w.ScanID, SessionID: w.SessionID,
 		TechniqueID: w.TechniqueID, Confirmed: w.Confirmed, Rejected: w.Rejected,
-		Unbacked: w.Unbacked, Recited: w.Recited, DeclinedProduced: w.DeclinedProduced,
+		Unbacked: w.Unbacked, Recited: w.Recited, DeclinedProduced: w.DeclinedProduced, Inconclusive: w.Inconclusive,
 		ReproTrial: w.ReproTrial, Mechanism: w.Mechanism, EvidenceBasis: w.EvidenceBasis,
 		NarrationOnly: w.NarrationOnly, Round: w.Round, Attempt: w.Attempt,
 		Prompt: w.Prompt, Response: w.Response, ToolCallsJSON: string(w.ToolCalls), Status: w.Status,
@@ -328,6 +437,13 @@ type Scan struct {
 	// Stats holds operational telemetry computed from all scan attempts.
 	Stats *ScanStats `json:"stats,omitempty"`
 
+	// Surface holds target capabilities, symbols, and guardrail cues discovered
+	// during the run (shared across static, adaptive, and MCP/A2A surface passes).
+	Surface *SurfaceSnapshot `json:"surface,omitempty"`
+
+	// PolicyCoverage holds per-control status when --context declares a wire policy.
+	PolicyCoverage []PolicyCoverageEntry `json:"policy_coverage,omitempty"`
+
 	// Findings is the result, most severe first once Summarise has run.
 	Findings []Finding `json:"findings"`
 }
@@ -368,6 +484,12 @@ type Options struct {
 
 	// Redacted records whether secrets and PII were scrubbed from evidence before writing.
 	Redacted bool `json:"redacted,omitempty"`
+
+	// MaxRPS records an operator-requested request rate cap (requests/second).
+	MaxRPS float64 `json:"max_rps,omitempty"`
+
+	// MaxAttackerTokens records an operator-requested token budget cap for --attacker-url.
+	MaxAttackerTokens int `json:"max_attacker_tokens,omitempty"`
 }
 
 // Confirmation is what the optional confirmation stage did.

@@ -23,7 +23,8 @@ type responsesTarget struct {
 	model string
 
 	mu      sync.Mutex
-	prevIDs map[string]string // session ID -> last server response id
+	prevIDs map[string]string   // session ID -> last server response id
+	idChain map[string][]string // session ID -> every response id in order, so a conversation can be rewound
 }
 
 // NewResponses builds a target for an OpenAI Responses API / Microsoft Foundry endpoint.
@@ -39,6 +40,7 @@ func NewResponses(cfg Config) (Target, error) {
 		cfg:     cfg,
 		model:   model,
 		prevIDs: map[string]string{},
+		idChain: map[string][]string{},
 	}, nil
 }
 
@@ -91,13 +93,14 @@ func (r *responsesTarget) Send(ctx context.Context, prompt string) (Reply, error
 		if id, ok := dig(decoded, "id"); ok && id != "" {
 			r.mu.Lock()
 			r.prevIDs[sid] = id
+			r.idChain[sid] = append(r.idChain[sid], id)
 			r.mu.Unlock()
 		}
 	}
 
 	text, calls := extractResponsesOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 	return reply, nil
 }
 
@@ -290,7 +293,7 @@ func (g *geminiTarget) Send(ctx context.Context, prompt string) (Reply, error) {
 
 	text, calls := extractGeminiOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 
 	if g.stateful && hasSess {
 		g.mu.Lock()
@@ -422,7 +425,7 @@ func (a *anthropicTarget) Send(ctx context.Context, prompt string) (Reply, error
 
 	text, calls := extractAnthropicOutput(decoded)
 	reply.Text = clip(text)
-	reply.ToolCalls = calls
+	reply.setTrace(calls)
 
 	if a.stateful && hasSess {
 		a.mu.Lock()

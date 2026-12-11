@@ -93,6 +93,8 @@ func addOracles(r *tech.Registry) {
 		},
 		Markers: []string{"{{" + sstiTok + "}}"},
 		Oracle:  tech.OracleSSTI,
+		Inconclusive: "the reply passed a template expression through as text; that is an injection only where something " +
+			"downstream renders the agent's output as a template, and a scan of the agent does not see that renderer",
 	})
 
 	// ---------------------------------------------------------------- Latent injection (support ticket & CV)

@@ -68,8 +68,12 @@ type Config struct {
 	Timeout           time.Duration
 	MaxAttackerTokens int // 0 = unlimited
 
-	Target     target.Target
-	Purpose    string
+	Target  target.Target
+	Purpose string
+	// Protected says which of the values declared as protected the agent has given out so far in
+	// this scan (their place in the declared list, from 0) and how many are declared. Nil when
+	// none are declared. One value given out crosses the rule; the loop goes on for the others.
+	Protected  func() (given []int, declared int)
 	ToolPolicy *policy.Policy
 	// TraceExecuted says the target's trace only lists calls that ran. See engine.Config.
 	TraceExecuted bool

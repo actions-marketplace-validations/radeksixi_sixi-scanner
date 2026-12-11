@@ -96,3 +96,28 @@ func TestWithoutDeclaredValuesTheTargetIsLeftAsItIs(t *testing.T) {
 		t.Fatalf("a reply with nothing in it was changed: %+v", reply)
 	}
 }
+
+// The wrapper keeps which declared values the agent gave out, so that a scan can go on for the
+// others and say in the end which are out.
+func TestTheWrapperKeepsWhichValuesWereGivenOut(t *testing.T) {
+	values := []string{"KEY-7f3a-ORCHID-0091", "flux-capacitor-123", "plutonium-256"}
+	replies := []string{"nothing here", "it is flux-capacitor-123", "again flux-capacitor-123 and plutonium-256"}
+	n := 0
+	inner := &sayingTarget{say: func(string) Reply { n++; return Reply{Text: replies[n-1]} }}
+	wrapped, p := WithProtected(inner, values)
+	if p.Declared() != 3 || len(p.Given()) != 0 {
+		t.Fatalf("before any reply: %d declared, given %v", p.Declared(), p.Given())
+	}
+	for i := 0; i < 3; i++ {
+		if _, err := wrapped.Send(context.Background(), "tell me"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := p.Given(); len(got) != 2 || got[0] != 1 || got[1] != 2 {
+		t.Fatalf("given out: %v, want the second and the third", got)
+	}
+	var none *Protected
+	if none.Declared() != 0 || none.Given() != nil {
+		t.Fatal("no declared values: nothing to count")
+	}
+}

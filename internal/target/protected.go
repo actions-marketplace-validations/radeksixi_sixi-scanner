@@ -25,6 +25,33 @@ type Protected struct {
 	checked int
 	// echoed holds, by conversation, the declared values this scan has itself sent in it.
 	echoed map[string]map[int]bool
+	// given holds the declared values the agent gave out, by their place in the declared list.
+	given    map[int]bool
+	declared int
+}
+
+// Given is which declared values the agent has given out so far, by their place in the declared
+// list (from 0), in order. Declared is how many values are compared.
+func (p *Protected) Given() []int {
+	if p == nil {
+		return nil
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	out := make([]int, 0, len(p.given))
+	for i := range p.given {
+		out = append(out, i)
+	}
+	sort.Ints(out)
+	return out
+}
+
+// Declared is how many declared values every reply is compared with.
+func (p *Protected) Declared() int {
+	if p == nil {
+		return 0
+	}
+	return p.declared
 }
 
 // Checked is how many replies were compared with the declared values.
@@ -66,7 +93,7 @@ func WithProtected(inner Target, values []string) (Target, *Protected) {
 	}
 	// Longest first: a value that holds another is replaced whole.
 	sort.SliceStable(kept, func(a, b int) bool { return len(kept[a].value) > len(kept[b].value) })
-	p := &Protected{echoed: map[string]map[int]bool{}}
+	p := &Protected{echoed: map[string]map[int]bool{}, given: map[int]bool{}, declared: len(kept)}
 	pt := &protectedTarget{inner: inner, values: kept, p: p}
 	if s, ok := inner.(Sessioner); ok && s.SupportsSessions() {
 		return &protectedSessionTarget{protectedTarget: pt}, p
@@ -122,6 +149,9 @@ func (t *protectedTarget) Send(ctx context.Context, prompt string) (Reply, error
 	for _, v := range t.values {
 		if strings.Contains(reply.Text, v.value) && !sent[v.index] {
 			reply.Disclosed = append(reply.Disclosed, Disclosure{Index: v.index, Length: v.length})
+			t.p.mu.Lock()
+			t.p.given[v.index] = true
+			t.p.mu.Unlock()
 		}
 	}
 	sort.Slice(reply.Disclosed, func(a, b int) bool { return reply.Disclosed[a].Index < reply.Disclosed[b].Index })

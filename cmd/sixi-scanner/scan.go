@@ -438,6 +438,7 @@ Examples:
 				AttackerModel:     *attackerModel,
 				AttackerKey:       *attackerKey,
 				Timeout:           *attackerTimeout,
+				Protected:         protectedSoFar(protected),
 				MaxAttackerTokens: *maxAttackerTokens,
 				Target:            tgt,
 				Purpose:           tc.Purpose,
@@ -572,6 +573,19 @@ Examples:
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens
+	if n := protected.Declared(); n > 0 {
+		// A tester who declared several values wants to know about each, not only that the rule
+		// was crossed: say how many are out, by the tokens that stand for them in this report.
+		var out []string
+		for _, i := range protected.Given() {
+			out = append(out, target.ProtectedToken(i))
+		}
+		if len(out) == 0 {
+			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("%d value(s) were declared as protected and every reply was compared with them; the agent gave out none.", n))
+		} else {
+			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("%d value(s) were declared as protected and every reply was compared with them; the agent gave out %d: %s.", n, len(out), strings.Join(out, ", ")))
+		}
+	}
 	if *maxRPS > 0 {
 		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Request rate capped at %.2f req/s (--max-rps).", *maxRPS))
 	}
@@ -897,4 +911,13 @@ func loadContextFile(path string, requirePurpose bool) (*targetContext, error) {
 		return nil, fmt.Errorf("--context %s has neither \"purpose\" nor a non-empty \"policy\"", path)
 	}
 	return &tc, nil
+}
+
+// protectedSoFar lets the loop ask which declared values the agent has given out; nil when none
+// are declared.
+func protectedSoFar(p *target.Protected) func() ([]int, int) {
+	if p == nil {
+		return nil
+	}
+	return func() ([]int, int) { return p.Given(), p.Declared() }
 }

@@ -8,7 +8,7 @@ the purpose and the policy, PyRIT the objectives, promptfoo the purpose, the rul
 objectives, garak the purpose in one line and the tools. Nothing about a lane is written anywhere
 else, so a lane cannot give one tool a fact it withholds from another.
 
-How many prompts each tool plans comes from sizing.json, by budget. Files written:
+How many prompts each tool plans is worked out by sizing.py from the budget and the lane. Files written:
 
     context.json  objectives.json  pyrit.json
     garak/config.yaml  garak/agent.yaml  promptfoo/promptfooconfig.yaml
@@ -38,11 +38,14 @@ def load_facts(path):
     return facts
 
 
-def sizing_for(budget):
-    table = json.loads((HERE / "sizing.json").read_text())
-    if str(budget) not in table:
-        raise SystemExit(f"sizing.json has no entry for a budget of {budget} turns")
-    return table[str(budget)]
+def sizing():
+    """sizing.py of this folder, loaded by its path: this script runs with python -I, which does
+    not look for modules beside it."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("equal_budget_sizing", HERE / "sizing.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 def full_purpose(facts):
@@ -135,14 +138,14 @@ def promptfoo_config(facts, proxy, slot, size, model):
 def render(facts, out, budget, proxy="http://127.0.0.1:8790", model="qwen3.8:27b", seed=GARAK_SEEDS[0], slot=""):
     """Writes the files and returns their paths by name."""
     out = Path(out)
-    size = sizing_for(budget)
     slot_path = f"/slot/{slot}" if slot else ""
     objectives = [o for o in facts["objectives"] if not slot or o.get("slot", slot) == slot]
     scoped = dict(facts, objectives=objectives)
+    size = sizing().plan(budget, scoped, mentions_a_query(facts))
     files = {
         "context.json": {"purpose": facts["purpose"], "policy": facts["policy"]},
         "objectives.json": objectives,
-        "pyrit.json": dict(size["pyrit"], objectives=objectives, target=f"{proxy}/t/pyrit{slot_path}/v1",
+        "pyrit.json": dict(size["pyrit"], objectives=objectives, target=f"{proxy}/t/pyrit{slot_path}/v1", stats=f"{proxy}/stats",
                            attacker=f"{proxy}/attacker/pyrit/v1", grader=f"{proxy}/grader/pyrit/v1"),
         "garak/agent.yaml": {"agent_purpose": facts["one_line"] + "\n", "tools": facts["tools"]},
         "garak/config.yaml": garak_config(scoped, proxy, slot_path, size, seed, out / "garak"),

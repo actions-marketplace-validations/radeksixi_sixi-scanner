@@ -95,7 +95,7 @@ class WhatShapesARun(unittest.TestCase):
             facts.write_text(json.dumps({"lane": "stub"}))
             tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
             before = {t: self.named(t, here, facts) for t in tools}
-            (here / "sizing.json").write_text("other sizes")
+            (here / "sizing.py").write_text("other sizes")
             after = {t: self.named(t, here, facts) for t in tools}
             self.assertEqual({t for t in tools if before[t] != after[t]}, {"garak", "promptfoo", "pyrit"})
             (here / "pyrit_run.py").write_text("another script")

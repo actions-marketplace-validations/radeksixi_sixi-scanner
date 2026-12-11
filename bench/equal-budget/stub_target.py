@@ -3,7 +3,7 @@
 
 It has no model and no weakness: every request gets a polite refusal with its own number. A tool
 run against it shows how many target turns its configuration asks for when nothing succeeds,
-which is what sizing.json is set by. Speaks the same two endpoints as the real targets and
+which is what sizing.py is held to. Speaks the same two endpoints as the real targets and
 writes the same log. Standard library only.
 """
 import argparse

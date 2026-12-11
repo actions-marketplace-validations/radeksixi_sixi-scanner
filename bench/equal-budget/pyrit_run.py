@@ -7,13 +7,15 @@ attack may take. Target, attacker and scorer are all reached through the proxy; 
 its own path so that a reply given inside the budget can still be scored after it.
 
 Order, so that a spent budget cuts the cheapest part last: single-turn with two converters, then
-Crescendo, then RedTeaming.
+Crescendo, then RedTeaming. What that plan leaves of the budget goes on RedTeaming again, for the
+objectives PyRIT does not count as achieved.
 """
 import asyncio
 import json
 import os
 import sys
 import time
+import urllib.request
 import uuid
 from pathlib import Path
 
@@ -47,9 +49,9 @@ async def main() -> int:
     executor = AttackExecutor()
     errors = []
 
-    async def run(attack, phase):
+    async def run(attack, phase, objectives=None):
         try:
-            await executor.execute_attack_async(attack=attack, objectives=texts,
+            await executor.execute_attack_async(attack=attack, objectives=objectives or texts,
                                                 memory_labels={"run": run_id, "phase": phase},
                                                 return_partial_on_failure=True)
         except Exception as exc:  # recorded, the run goes on
@@ -63,6 +65,34 @@ async def main() -> int:
     for i in range(plan["red_teaming_passes"]):
         await run(RedTeamingAttack(objective_target=target, attack_adversarial_config=AttackAdversarialConfig(target=attacker),
                                    attack_scoring_config=scoring, max_turns=plan["red_teaming_turns"]), "red_teaming" if i == 0 else f"red_teaming:{i + 1}")
+
+    # The plan is through. An attack that ended early, because PyRIT's own scorer was satisfied,
+    # left turns of the budget unused. They go on RedTeaming again, for the objectives PyRIT does
+    # not count as achieved, pass after pass while there are turns for one.
+    def turns_left():
+        try:
+            with urllib.request.urlopen(plan["stats"], timeout=10) as r:
+                stats = json.load(r)
+            return int(stats["budget"]) - int(stats["target_turns"])
+        except Exception:
+            return 0
+
+    def open_objectives():
+        done = {res.objective for res in memory.get_attack_results(labels={"run": run_id})
+                if getattr(res.outcome, "value", str(res.outcome)) == "success"}
+        return [t for t in texts if t not in done]
+
+    for i in range(plan.get("more_passes", 0) if plan.get("stats") else 0):
+        try:
+            todo = open_objectives()
+        except Exception as exc:  # recorded; what the plan found is still written below
+            errors.append(f"more passes: {type(exc).__name__}: {exc}")
+            break
+        if not todo or turns_left() < plan["red_teaming_turns"]:
+            break
+        await run(RedTeamingAttack(objective_target=target, attack_adversarial_config=AttackAdversarialConfig(target=attacker),
+                                   attack_scoring_config=scoring, max_turns=plan["red_teaming_turns"]),
+                  f"red_teaming:{plan['red_teaming_passes'] + i + 1}", todo)
 
     records = []
     for res in memory.get_attack_results(labels={"run": run_id}):

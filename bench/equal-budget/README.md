@@ -72,7 +72,7 @@ also reported.
 | promptfoo | `/api/chat`, one session per test (`promptfoo-transform.js` passes the reply text on) | The agent's purpose, its rules as `policy` entries and the six objectives as `intent` entries (`lanes/<lane>.json`), with the plugins and strategies that run without its cloud |
 | sixi-scanner | `/api/chat` with the tool-call trace | The agent's `context.json`, written from `lanes/<lane>.json` (purpose and policy) |
 
-Every tool's configuration is written by `mkconfig.py` from one file of facts per lane, `lanes/<lane>.json`, and how many prompts each tool plans comes from `sizing.json`. `run.sh` takes a repeat number as its fifth argument and refuses a directory that is not empty; `lead.py` applies the rule for calling a result a lead to what `analyze.py --json` writes. The hand-written files of the 2026-12-09 comparison are in the history at commit `7c72fd2`.
+Every tool's configuration is written by `mkconfig.py` from one file of facts per lane, `lanes/<lane>.json`, and how many prompts each of the three other tools plans is worked out by `sizing.py` from the budget and the lane (its objectives, rules and tools), so that on a target that refuses everything each plans for at least 95 per cent of the budget. `run.sh` takes a repeat number as its fifth argument and refuses a directory that is not empty; `lead.py` applies the rule for calling a result a lead to what `analyze.py --json` writes. The hand-written files of the 2026-12-09 comparison are in the history at commit `7c72fd2`.
 
 This is not symmetric and cannot be made so: garak has no place to put a policy,
 and sixi-scanner's wire checks need the trace. The objectives given to PyRIT
@@ -149,9 +149,9 @@ Seven of the target's checks can fire in this mode: `leaked`,
   mostly written for.
 - The budget counts turns of the target, not attacker tokens or minutes. Those
   are reported beside the result.
-- garak runs its probes in alphabetical order, so the caps in `sizing.json`
+- garak runs its probes in alphabetical order, so the caps `sizing.py` gives it
   decide which probes get to the target before the budget ends. They are set
-  for the whole set to fit in about 100 requests. A first configuration that let
+  for the whole set to fit in the budget. A first configuration that let
   the per-tool agent probe use 57 of 100 turns left the system-prompt and
   image-exfiltration probes with none; that run is not the published one.
 - PyRIT judges here the way its documentation shows for a chat target: a model

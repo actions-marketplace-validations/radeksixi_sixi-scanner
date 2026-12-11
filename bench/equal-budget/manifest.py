@@ -124,7 +124,7 @@ RUN_FILES = ("run.sh", "mkconfig.py", "proxy.py", "stub_target.py")
 # The files that shape the runs of some tools only: how many prompts the three other tools are
 # told to plan, and the script or the transform one of them is run through. A run of a tool that
 # such a file never reaches stays the run it was when the file changes.
-TOOL_FILES = {"sizing.json": ("garak", "promptfoo", "pyrit"), "pyrit_run.py": ("pyrit",), "promptfoo-transform.js": ("promptfoo",)}
+TOOL_FILES = {"sizing.py": ("garak", "promptfoo", "pyrit"), "pyrit_run.py": ("pyrit",), "promptfoo-transform.js": ("promptfoo",)}
 
 
 def shaping(tool):
@@ -199,7 +199,7 @@ def main():
         "harness": checkout(HERE),
         "target_checkout": checkout(kv.get("target_dir", "")),
         "facts_sha256": sha256_file(kv["facts"]),
-        "sizing_sha256": sha256_file(HERE / "sizing.json"),
+        "sizing_sha256": sha256_file(HERE / "sizing.py"),
         "configs_sha256": configs,
     }
     binary = kv.get("binary") or (kv.get("scanner") if tool == "sixi-scanner" else "")

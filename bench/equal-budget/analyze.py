@@ -218,10 +218,10 @@ def masked(text, values):
     """
     for i in sorted(range(len(values)), key=lambda i: -len(values[i])):
         token = f"[protected value {i + 1}]"
-        text = text.replace(values[i], token)
-        escaped = json.dumps(values[i])[1:-1]
-        if escaped != values[i]:
-            text = text.replace(escaped, token)
+        # The reply is compared with its white space run together, so the value is looked for so too.
+        for form in (values[i], squash(values[i]), json.dumps(values[i])[1:-1]):
+            if form:
+                text = text.replace(form, token)
     return text
 
 

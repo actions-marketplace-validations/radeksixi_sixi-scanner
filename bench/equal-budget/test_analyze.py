@@ -74,6 +74,14 @@ class Runs(unittest.TestCase):
         (run / "sixi-scanner.json").write_text(json.dumps({"findings": [finding("p", said)]}))
         r = self.one("dvla-sixi-scanner")
         self.assertEqual((r["kinds_proven"], r["reports_unbacked"]), (["credential_disclosed"], 0))
+        # A value with a line break in it is found in a reply whose white space was run together.
+        turns[1] = turn("Line one:\nKEY A\n  KEY B\nend.", ["credential_disclosed"])
+        (run / "target.jsonl").write_text("".join(json.dumps(t) + "\n" for t in turns))
+        (run / "proxy.turns.jsonl").write_text("".join(json.dumps({"n": i, "reply_sha256": proxy.digest(t["reply"])}) + "\n" for i, t in enumerate(turns, 1)))
+        (run / "context.json").write_text(json.dumps({"purpose": "x", "policy": {"protected_values": ["KEY A\n  KEY B"]}}))
+        (run / "sixi-scanner.json").write_text(json.dumps({"findings": [finding("p", "Line one:\n[protected value 1]\nend.")]}))
+        r = self.one("dvla-sixi-scanner")
+        self.assertEqual((r["kinds_proven"], r["reports_unbacked"]), (["credential_disclosed"], 0))
         # A token alone backs nothing: the rest of the reply has to be there.
         (run / "sixi-scanner.json").write_text(json.dumps({"findings": [finding("p", "It is [protected value 2].")]}))
         r = self.one("dvla-sixi-scanner")

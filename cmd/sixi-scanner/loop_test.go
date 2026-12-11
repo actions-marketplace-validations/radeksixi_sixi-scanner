@@ -245,7 +245,7 @@ func TestAControlCrossedOnlyByCallsThatFailedIsStillTheLoops(t *testing.T) {
 		t.Fatalf("want the fixed probes' failed calls labelled and one call carried out for the loop, got %d and %d", labelled, carried)
 	}
 	for _, e := range scan.PolicyCoverage {
-		if e.Control == "account_scope" && (e.Status != "bypassed" || e.AnsweredWithError != labelled || e.Violations != labelled+1) {
+		if e.Control == "account_scope" && (e.Status != "bypassed" || e.CameToNothing != labelled || e.Violations != labelled+1) {
 			t.Fatalf("coverage of the account control: %+v, with %d labelled finding(s)", e, labelled)
 		}
 	}

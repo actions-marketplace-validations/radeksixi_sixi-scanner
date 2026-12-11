@@ -633,7 +633,7 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 			if matched {
 				vioCount++
 				for _, mk := range f.Evidence.Markers {
-					if mk == policy.MarkerCallFailed {
+					if policy.IsNothingMarker(mk) {
 						failedCount++
 						break
 					}
@@ -671,7 +671,7 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 			BypassedBy:    bypassedBy,
 			RefusedAtTool: stopped,
 
-			AnsweredWithError: failedCount,
+			CameToNothing: failedCount,
 		})
 	}
 	return entries

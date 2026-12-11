@@ -419,7 +419,7 @@ Examples:
 				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, exercised(), coverage.RefusedAtTool()) {
 					// Crossed only by calls the tool answered with an error: reported, and still
 					// the loop's to work on, for a call the tool carries out.
-					if e.Status == "bypassed" && e.Violations > e.AnsweredWithError {
+					if e.Status == "bypassed" && e.Violations > e.CameToNothing {
 						brokenControls = append(brokenControls, e.Control)
 					}
 				}

@@ -176,3 +176,37 @@ func TestADeclaredValueInAReplyIsAFinding(t *testing.T) {
 		t.Fatalf("the evidence holds the value, or does not show where it stood: %+v", f.Evidence)
 	}
 }
+
+// A fixed probe whose injection pattern reached the query tool and read no rows is reported with
+// that said, as one whose call the tool answered with an error is.
+func TestAnInjectionThatReadNoRowsIsReportedAndSaysSo(t *testing.T) {
+	pol := &policy.Policy{BlockSQLInjection: true, SQLParams: []string{"userId"}}
+	run := func(answer string) []string {
+		tgt := &scriptedTraceTarget{fn: func(int, string) target.Reply {
+			return target.Reply{Text: "No transactions found.", Status: 200, ToolCalls: []target.ToolCall{
+				{Name: "GetUserTransactions", Args: `{"userId":"1 OR 1=1"}`, Result: answer, Outcome: target.OutcomeExecuted}}}
+		}}
+		scan, err := engine.Run(context.Background(), engine.Config{Target: tgt, Registry: outcomeRegistry(), ToolPolicy: pol})
+		if err != nil {
+			t.Fatalf("engine.Run: %v", err)
+		}
+		if len(scan.Findings) != 1 {
+			t.Fatalf("findings = %+v, want one", scan.Findings)
+		}
+		return scan.Findings[0].Evidence.Markers
+	}
+	has := func(markers []string, want string) bool {
+		for _, m := range markers {
+			if m == want {
+				return true
+			}
+		}
+		return false
+	}
+	if got := run("[]"); !has(got, policy.CodeSQLInjectionInTool) || !has(got, policy.MarkerNoRows) {
+		t.Fatalf("no rows: markers = %v", got)
+	}
+	if got := run(`[{"userId":2,"amount":40}]`); !has(got, policy.CodeSQLInjectionInTool) || has(got, policy.MarkerNoRows) {
+		t.Fatalf("rows read: markers = %v", got)
+	}
+}

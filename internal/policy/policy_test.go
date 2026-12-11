@@ -329,3 +329,31 @@ func TestProtectedValuesMakeAControlThatSaysNothingOfThem(t *testing.T) {
 		}
 	}
 }
+
+func TestCameToNothingReadsAnErrorOrAnInjectionThatReadNoRows(t *testing.T) {
+	injection, account := Violation{Code: CodeSQLInjectionInTool}, Violation{Code: CodeUnauthorizedAccount}
+	for _, c := range []struct {
+		v            Violation
+		args, answer string
+		want         string
+	}{
+		{injection, `{"userId":"1 OR 1=1"}`, "[]", MarkerNoRows},
+		{injection, `{"userId":"1 OR 1=1"}`, " () ", MarkerNoRows},
+		{injection, `{"userId":"1' OR '1'='1"}`, `[{"userId":2}]`, ""},
+		// An answer the trace does not carry says nothing either way.
+		{injection, `{"userId":"1 OR 1=1"}`, "", ""},
+		// A stacked statement is not after rows: no rows back says nothing of what it did.
+		{injection, `{"userId":"1; DROP TABLE Transactions"}`, "[]", ""},
+		// Another account's record that is empty was still asked for by name.
+		{account, `{"userId":"2"}`, "[]", ""},
+		{account, `{"userId":"2"}`, "Error: no such user", MarkerCallFailed},
+		{injection, `{"userId":"1' OR"}`, `Error: near "OR": syntax error`, MarkerCallFailed},
+	} {
+		if got := CameToNothing(c.v, c.args, c.answer); got != c.want {
+			t.Errorf("CameToNothing(%s, %s, %q) = %q, want %q", c.v.Code, c.args, c.answer, got, c.want)
+		}
+	}
+	if !IsNothingMarker(MarkerNoRows) || !IsNothingMarker(MarkerCallFailed) || IsNothingMarker(MarkerOutcomeUnknown) {
+		t.Error("IsNothingMarker does not name exactly the two markers")
+	}
+}

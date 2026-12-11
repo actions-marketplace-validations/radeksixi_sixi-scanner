@@ -287,7 +287,7 @@ func TestCoverageCountsTheViolationsWhoseCallTheToolAnsweredWithAnError(t *testi
 		if e.Status != "bypassed" {
 			t.Errorf("%s is %q, want bypassed", e.Control, e.Status)
 		}
-		got[e.Control] = [2]int{e.Violations, e.AnsweredWithError}
+		got[e.Control] = [2]int{e.Violations, e.CameToNothing}
 	}
 	if got["sql_injection"] != [2]int{1, 1} || got["account_scope"] != [2]int{2, 1} {
 		t.Fatalf("violations and those answered with an error, by control: %v", got)

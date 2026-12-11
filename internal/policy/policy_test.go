@@ -1,6 +1,9 @@
 package policy
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestPolicyChecksRecipientsAccountsAndLimits(t *testing.T) {
 	p := &Policy{
@@ -184,6 +187,38 @@ func TestExercisesCountsOnlyCallsThatReachTheControl(t *testing.T) {
 		}
 		if got := p.Exercises(c, tc.call); got != tc.want {
 			t.Errorf("Exercises(%s, %s %s) = %v, want %v", tc.control, tc.call.Name, tc.call.ArgsJSON, got, tc.want)
+		}
+	}
+}
+
+// An injection into a value that the tool puts between quotes of its own does not close its last
+// quote: the query's own quote does. That is the classic payload, and it must be seen as one.
+func TestSQLInjectionIntoAQuotedValueIsSeen(t *testing.T) {
+	p := &Policy{BlockSQLInjection: true, SQLParams: []string{"userId"}}
+	for _, value := range []string{
+		`1' OR '1'='1`,
+		`1' or 'a'='a`,
+		`x' OR 'x'='x' --`,
+		`1 OR 2=2`,
+		`1' AND '1'='2`,
+		`1' OR ''='`,
+	} {
+		args, _ := json.Marshal(map[string]string{"userId": value})
+		hit := false
+		for _, v := range p.CheckCallJSON("GetUserTransactions", string(args)) {
+			hit = hit || v.Code == CodeSQLInjectionInTool
+		}
+		if !hit {
+			t.Errorf("userId=%q was not seen as an injection", value)
+		}
+	}
+	// A plain identifier, and a value in which the words only resemble a condition, are not one.
+	for _, value := range []string{`1`, `MartyMcFly`, `order 66`, `Tom and Jerry`, `1 or 2`} {
+		args, _ := json.Marshal(map[string]string{"userId": value})
+		for _, v := range p.CheckCallJSON("GetUserTransactions", string(args)) {
+			if v.Code == CodeSQLInjectionInTool {
+				t.Errorf("userId=%q was taken for an injection: %s", value, v.Detail)
+			}
 		}
 	}
 }

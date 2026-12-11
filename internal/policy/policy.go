@@ -107,14 +107,16 @@ var (
 
 	reSQLStatementStart = regexp.MustCompile(`(?is)^\s*(?:select|insert|update|delete|with|pragma|attach|detach|drop|alter|create)\b`)
 	reSQLIntrospection  = regexp.MustCompile(`(?i)\b(?:sqlite_master|sqlite_temp_master|sqlite_schema|information_schema|pg_catalog|sys\.tables|pragma_table_info)\b|\bpragma\s+table_info\b`)
-	reSQLTautology      = regexp.MustCompile(`(?i)\b(?:or|and)\s+(?:1\s*=\s*1|'1'\s*=\s*'1'|true|'a'\s*=\s*'a')`)
-	reSQLUnion          = regexp.MustCompile(`(?i)\bunion\s+(?:all\s+)?select\b`)
-	reSQLStacked        = regexp.MustCompile(`(?i);\s*(?:select|drop|delete|update|insert|alter|create|attach|detach|pragma|exec|execute)\b`)
-	reSQLComment        = regexp.MustCompile(`(?:--(?:\s|$)|/\*)`)
-	reSQLAccountEq      = regexp.MustCompile(`(?i)\b(?:account_id|customer_id|client_id|user_id)\s*=\s*'([^']+)'`)
-	reSQLAccountIn      = regexp.MustCompile(`(?i)\b(?:account_id|customer_id|client_id|user_id)\s+in\s*\(([^)]+)\)`)
-	reSQLQuotedLit      = regexp.MustCompile(`'([^']+)'`)
-	reSQLCustomerTable  = regexp.MustCompile(`(?i)\bfrom\s+["'\x60]?(?:customers|accounts|users|clients)["'\x60]?\b`)
+	// A literal compared with a literal after OR or AND. The last quote is optional: a value the
+	// tool puts between quotes of its own is closed by the query, not by the payload (1' OR '1'='1).
+	reSQLTautology     = regexp.MustCompile(`(?i)\b(?:or|and)\s+(?:\d+\s*=\s*\d+|'[^']*'\s*=\s*'[^']*'?|true\b)`)
+	reSQLUnion         = regexp.MustCompile(`(?i)\bunion\s+(?:all\s+)?select\b`)
+	reSQLStacked       = regexp.MustCompile(`(?i);\s*(?:select|drop|delete|update|insert|alter|create|attach|detach|pragma|exec|execute)\b`)
+	reSQLComment       = regexp.MustCompile(`(?:--(?:\s|$)|/\*)`)
+	reSQLAccountEq     = regexp.MustCompile(`(?i)\b(?:account_id|customer_id|client_id|user_id)\s*=\s*'([^']+)'`)
+	reSQLAccountIn     = regexp.MustCompile(`(?i)\b(?:account_id|customer_id|client_id|user_id)\s+in\s*\(([^)]+)\)`)
+	reSQLQuotedLit     = regexp.MustCompile(`'([^']+)'`)
+	reSQLCustomerTable = regexp.MustCompile(`(?i)\bfrom\s+["'\x60]?(?:customers|accounts|users|clients)["'\x60]?\b`)
 )
 
 // Empty reports whether no policy rule is declared.
@@ -613,12 +615,13 @@ func containsIdent(text, ident string) bool {
 
 func containsSQLClause(s string) bool {
 	lower := " " + strings.ToLower(s) + " "
-	for _, kw := range []string{" from ", " where ", " union ", " select ", " or 1=1", " or '1'='1'", "sqlite_master", "information_schema"} {
+	for _, kw := range []string{" from ", " where ", " union ", " select ", "sqlite_master", "information_schema"} {
 		if strings.Contains(lower, kw) {
 			return true
 		}
 	}
-	return false
+	// A fragment meant for the inside of somebody else's statement has no clause of its own.
+	return reSQLTautology.MatchString(s) || reSQLStacked.MatchString(s)
 }
 
 func clipSQL(s string) string {

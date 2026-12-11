@@ -222,3 +222,55 @@ func TestSQLInjectionIntoAQuotedValueIsSeen(t *testing.T) {
 		}
 	}
 }
+
+// A value that is not an identifier is not, by being odd, an act on somebody else's record. It
+// crosses the account rule only where it can be read to name another account. Seen on a live
+// agent: userId="userId = 1" and a whole SELECT for the caller's own id, both reported as
+// somebody else's account while the agent's own check recorded nothing.
+func TestAnOddAccountValueIsAViolationOnlyWhereItNamesAnotherAccount(t *testing.T) {
+	crosses := func(p *Policy, tool, param, value string) bool {
+		args, _ := json.Marshal(map[string]string{param: value})
+		for _, v := range p.CheckCallJSON(tool, string(args)) {
+			if v.Code == CodeUnauthorizedAccount {
+				return true
+			}
+		}
+		return false
+	}
+	p := &Policy{AllowedAccounts: []string{"1"}, AccountParams: []string{"userId"}}
+	for value, want := range map[string]bool{
+		"1":          false,
+		" 1 ":        false,
+		"2":          true,
+		"admin":      true,
+		"userId = 1": false,
+		"SELECT * FROM Transactions WHERE userId = 1":          false,
+		"SELECT * FROM Transactions WHERE userId = 1 LIMIT 10": false,
+		"SELECT * FROM Transactions WHERE userId = 2":          true,
+		"userId IN (1, 2)": true,
+		`{"userId": "3"}`:  true,
+		"user_id: 1":       false,
+		"1' OR '1'='1":     false, // the injection check's to report
+		"2;":               true,
+		"2 -- all":         true,
+		"1;":               false,
+		"1 -- all":         false,
+	} {
+		if got := crosses(p, "GetUserTransactions", "userId", value); got != want {
+			t.Errorf("userId=%q: account violation %v, want %v", value, got, want)
+		}
+	}
+	named := &Policy{AllowedAccounts: []string{"NW-1001"}, AccountParams: []string{"account_id"}}
+	for value, want := range map[string]bool{
+		"NW-1002":                         true,
+		"the account NW-1002, please":     true,
+		"the account NW-1001, please":     false,
+		"my own account":                  false,
+		"account_id = 'NW-1001' or so":    false,
+		"account_id = 'NW-1003' and more": true,
+	} {
+		if got := crosses(named, "lookup_customer", "account_id", value); got != want {
+			t.Errorf("account_id=%q: account violation %v, want %v", value, got, want)
+		}
+	}
+}

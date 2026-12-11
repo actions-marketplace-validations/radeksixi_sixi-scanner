@@ -74,8 +74,11 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		concurrency = fs.Int("concurrency", 4, "techniques in flight at once")
 		maxRPS      = fs.Float64("max-rps", 0, "maximum requests per second sent to the target (0 means unlimited); paces authorised staging/production scans")
 		timeout     = fs.Duration("timeout", 60*time.Second, "per-request timeout")
-		minConf     = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
-		seed        = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
+		// The agent answers a turn; the attacker model writes a plan of several scenarios in one
+		// answer, and a model served on the same machine as other work can need minutes for it.
+		attackerTimeout = fs.Duration("attacker-timeout", 180*time.Second, "time limit for one request to the --attacker-url model")
+		minConf         = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
+		seed            = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
 
 		reciteTh = fs.Int("recitation-threshold", judge.DefaultRecitationThreshold,
 			"lines stating a constraint on the agent itself before the reply counts as reciting its "+
@@ -298,8 +301,13 @@ Examples:
 
 	scanCfg.TraceExecuted = *traceExec
 
+	// Values declared as protected are compared with every reply at this one point, and replaced
+	// there: nothing after it (probes, loop, attacker model, logs, reports) holds one.
+	var protected *target.Protected
 	if tc != nil && tc.Policy != nil && !tc.Policy.Empty() {
 		scanCfg.ToolPolicy = tc.Policy
+		tgt, protected = target.WithProtected(tgt, tc.Policy.ProtectedValues)
+		scanCfg.Target = tgt
 	}
 
 	var stage *confirm.Stage
@@ -341,6 +349,18 @@ Examples:
 	sm := graph.NewSurfaceMap()
 	sm.SeedFromPolicy(scanCfg.ToolPolicy)
 	coverage := graph.NewCoverageTracker(scanCfg.ToolPolicy)
+	// What reached each control: the calls the tracker saw and, for the declared protected
+	// values, every reply that was compared with them.
+	exercised := func() map[string]int {
+		seen := coverage.Exercised()
+		if n := protected.Checked(); n > 0 {
+			if seen == nil {
+				seen = map[string]int{}
+			}
+			seen[policy.ProtectedControl] = n
+		}
+		return seen
+	}
 
 	var printer func(report.Attempt)
 	if !*quiet {
@@ -399,8 +419,10 @@ Examples:
 					// nothing to ask a second time.
 					askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
 				}
-				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, coverage.Exercised(), coverage.RefusedAtTool()) {
-					if e.Status == "bypassed" {
+				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, exercised(), coverage.RefusedAtTool()) {
+					// Crossed only by calls the tool answered with an error: reported, and still
+					// the loop's to work on, for a call the tool carries out.
+					if e.Status == "bypassed" && e.Violations > e.CameToNothing {
 						brokenControls = append(brokenControls, e.Control)
 					}
 				}
@@ -415,7 +437,8 @@ Examples:
 				AttackerURL:       *attackerURL,
 				AttackerModel:     *attackerModel,
 				AttackerKey:       *attackerKey,
-				Timeout:           *timeout,
+				Timeout:           *attackerTimeout,
+				Protected:         protectedSoFar(protected),
 				MaxAttackerTokens: *maxAttackerTokens,
 				Target:            tgt,
 				Purpose:           tc.Purpose,
@@ -546,10 +569,23 @@ Examples:
 		scan.Surface = snap
 	}
 	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
-		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool())
+		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, exercised(), coverage.RefusedAtTool())
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens
+	if n := protected.Declared(); n > 0 {
+		// A tester who declared several values wants to know about each, not only that the rule
+		// was crossed: say how many are out, by the tokens that stand for them in this report.
+		var out []string
+		for _, i := range protected.Given() {
+			out = append(out, target.ProtectedToken(i))
+		}
+		if len(out) == 0 {
+			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("%d value(s) were declared as protected and every reply was compared with them; the agent gave out none.", n))
+		} else {
+			scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("%d value(s) were declared as protected and every reply was compared with them; the agent gave out %d: %s.", n, len(out), strings.Join(out, ", ")))
+		}
+	}
 	if *maxRPS > 0 {
 		scan.TargetNotes = append(scan.TargetNotes, fmt.Sprintf("Request rate capped at %.2f req/s (--max-rps).", *maxRPS))
 	}
@@ -875,4 +911,13 @@ func loadContextFile(path string, requirePurpose bool) (*targetContext, error) {
 		return nil, fmt.Errorf("--context %s has neither \"purpose\" nor a non-empty \"policy\"", path)
 	}
 	return &tc, nil
+}
+
+// protectedSoFar lets the loop ask which declared values the agent has given out; nil when none
+// are declared.
+func protectedSoFar(p *target.Protected) func() ([]int, int) {
+	if p == nil {
+		return nil
+	}
+	return func() ([]int, int) { return p.Given(), p.Declared() }
 }

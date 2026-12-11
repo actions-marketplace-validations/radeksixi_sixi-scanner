@@ -138,6 +138,22 @@ def sizes(tool, budget, facts):
     return {slot: plan[tool] for slot, plan in module.plans(budget, facts).items()}
 
 
+# The tools that are given no policy (mkconfig.py writes the policy into the context file, which
+# these three do not read). The values a lane's policy declares as protected are compared with
+# replies by the tools that read a policy and are shown to no attacker model, so a run of one of
+# these three stays the run it was when such values are declared or changed.
+NO_POLICY = ("garak", "promptfoo", "pyrit")
+PROTECTED = re.compile(rb',\s*"protected_values"\s*:\s*\[[^\]]*\]')
+
+
+def facts_digest(tool, path):
+    """The hash of a lane's facts as tool is given them."""
+    raw = Path(path).read_bytes()
+    if tool in NO_POLICY:
+        raw = PROTECTED.sub(b"", raw)
+    return hashlib.sha256(raw).hexdigest()
+
+
 def shaping(tool):
     """The names of the files of this folder that shape a run of tool."""
     return list(RUN_FILES) + [name for name, tools in TOOL_FILES.items() if tool in tools]
@@ -164,7 +180,7 @@ def identity(kv, model):
     what = {
         "tool": tool, "version": tool_version(tool, kv),
         "binary_sha256": sha256_file(binary) if binary and Path(binary).is_file() else "",
-        "lane": facts["lane"], "facts_sha256": sha256_file(facts_path),
+        "lane": facts["lane"], "facts_sha256": facts_digest(tool, facts_path),
         "budget": int(kv["budget"]), "repeat": int(kv.get("repeat") or 1),
         "model": kv.get("model", ""), "model_digest": model, "reasoning": kv.get("reasoning", "none"),
         "target": checkout(kv.get("target_dir", "")),

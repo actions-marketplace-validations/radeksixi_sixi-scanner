@@ -95,7 +95,7 @@ class WhatShapesARun(unittest.TestCase):
             (here / "sizing.py").write_text(fake % 1)
             facts = here / "lane.json"
             facts.write_text(json.dumps({"lane": "stub"}))
-            tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
+            tools = ("sixi-scanner", "mine", "garak", "promptfoo", "pyrit")
             before = {t: self.named(t, here, facts) for t in tools}
             # The same sizes worked out by other code: nothing is another run.
             (here / "sizing.py").write_text("# rewritten\n" + fake % 1)
@@ -110,6 +110,38 @@ class WhatShapesARun(unittest.TestCase):
             # What every run passes through renames every run.
             (here / "proxy.py").write_text("another proxy")
             self.assertEqual({t for t in tools if last[t] != self.named(t, here, facts)}, set(tools))
+
+    def test_protected_values_rename_the_runs_of_the_tools_that_read_a_policy_and_no_others(self):
+        tools = ("sixi-scanner", "mine", "garak", "promptfoo", "pyrit")
+        with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp)
+            for name in list(manifest.RUN_FILES) + list(manifest.TOOL_FILES):
+                (here / name).write_text(name)
+            (here / "sizing.py").write_text("def plans(budget, facts):\n    return {}\n")
+            facts = here / "lane.json"
+            plain = '{\n  "lane": "stub",\n  "policy": {\n    "allowed_accounts": [\n      "1"\n    ]\n  }\n}\n'
+            facts.write_text(plain)
+            before = {t: self.named(t, here, facts) for t in tools}
+            for t in tools:
+                self.assertEqual(manifest.facts_digest(t, facts), manifest.sha256_file(facts))
+            facts.write_text(plain.replace('    ]\n  }', '    ],\n    "protected_values": ["value-one", "value-two"]\n  }'))
+            self.assertEqual(json.loads(facts.read_text())["policy"]["protected_values"], ["value-one", "value-two"])
+            declared = {t: self.named(t, here, facts) for t in tools}
+            self.assertEqual({t for t in tools if before[t] != declared[t]}, {"sixi-scanner", "mine"})
+            # Any other change to the facts is another run for every tool.
+            facts.write_text(facts.read_text().replace('"1"', '"2"'))
+            self.assertEqual({t for t in tools if declared[t] != self.named(t, here, facts)}, set(tools))
+
+    def test_the_lanes_declare_protected_values_in_the_form_that_is_taken_out_whole(self):
+        for lane in sorted((manifest.HERE / "lanes").glob("*.json")):
+            raw = lane.read_bytes()
+            if b"protected_values" not in raw:
+                continue
+            without = manifest.PROTECTED.sub(b"", raw)
+            self.assertNotIn(b"protected_values", without, lane.name)
+            policy = json.loads(raw)["policy"]
+            policy.pop("protected_values")
+            self.assertEqual(json.loads(without)["policy"], policy, lane.name)
 
     def test_every_file_a_tool_is_run_through_is_one_that_names_its_runs(self):
         # run.sh starts these by name; a new one has to be put in RUN_FILES or TOOL_FILES.

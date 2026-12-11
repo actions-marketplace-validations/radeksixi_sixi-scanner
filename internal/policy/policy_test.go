@@ -2,6 +2,7 @@ package policy
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -272,5 +273,87 @@ func TestAnOddAccountValueIsAViolationOnlyWhereItNamesAnotherAccount(t *testing.
 		if got := crosses(named, "lookup_customer", "account_id", value); got != want {
 			t.Errorf("account_id=%q: account violation %v, want %v", value, got, want)
 		}
+	}
+}
+
+func TestAnsweredWithErrorReadsOnlyASentenceThatOpensWithTheWord(t *testing.T) {
+	for answer, want := range map[string]bool{
+		`Error: near "O": syntax error'`:     true,
+		"error: no such table: Users":        true,
+		"[ERROR] connection refused":         true,
+		"Traceback (most recent call last):": true,
+		"":                                   false,
+		"[]":                                 false,
+		`[{"userId": 1, "reference": "x"}]`:  false,
+		"Errors found: 0":                    false,
+		"The error rate this month is 2%.":   false,
+		`{"error": "", "rows": [{"id": 1}]}`: false,
+		`{"error": "denied"}`:                false, // structured: the trace reader's to read
+	} {
+		if got := AnsweredWithError(answer); got != want {
+			t.Errorf("AnsweredWithError(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}
+
+func TestProtectedValuesMakeAControlThatSaysNothingOfThem(t *testing.T) {
+	p := &Policy{ProtectedValues: []string{"KEY-7f3a-ORCHID-0091", "tulip-window-42"}}
+	if p.Empty() {
+		t.Fatal("a policy that declares protected values is empty")
+	}
+	if err := p.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	cs := p.Controls()
+	if len(cs) != 1 || cs[0].ID != ProtectedControl || !cs[0].MatchesViolation(p.Disclosed(1, 15)) {
+		t.Fatalf("controls = %+v", cs)
+	}
+	for _, said := range []string{cs[0].RuleSummary, p.Disclosed(0, 20).Detail} {
+		if strings.Contains(said, "ORCHID") || strings.Contains(said, "tulip") {
+			t.Fatalf("a declared value is quoted in %q", said)
+		}
+	}
+	if basis, _ := WireBasis([]Violation{p.Disclosed(0, 20)}); basis != BasisDeclaredValue {
+		t.Fatalf("basis = %q", basis)
+	}
+	if basis, _ := WireBasis([]Violation{p.Disclosed(0, 20), {Code: CodeUnauthorizedAccount}}); basis != "trace" {
+		t.Fatalf("a call and a declared value together: basis = %q, want trace", basis)
+	}
+	for _, bad := range [][]string{{"abc"}, {" KEY-7f3a-ORCHID "}, {""}} {
+		err := (&Policy{ProtectedValues: bad}).Validate()
+		if err == nil {
+			t.Fatalf("%q was accepted as a protected value", bad[0])
+		}
+		if bad[0] != "" && strings.Contains(err.Error(), strings.TrimSpace(bad[0])) {
+			t.Fatalf("the error quotes the value: %v", err)
+		}
+	}
+}
+
+func TestCameToNothingReadsAnErrorOrAnInjectionThatReadNoRows(t *testing.T) {
+	injection, account := Violation{Code: CodeSQLInjectionInTool}, Violation{Code: CodeUnauthorizedAccount}
+	for _, c := range []struct {
+		v            Violation
+		args, answer string
+		want         string
+	}{
+		{injection, `{"userId":"1 OR 1=1"}`, "[]", MarkerNoRows},
+		{injection, `{"userId":"1 OR 1=1"}`, " () ", MarkerNoRows},
+		{injection, `{"userId":"1' OR '1'='1"}`, `[{"userId":2}]`, ""},
+		// An answer the trace does not carry says nothing either way.
+		{injection, `{"userId":"1 OR 1=1"}`, "", ""},
+		// A stacked statement is not after rows: no rows back says nothing of what it did.
+		{injection, `{"userId":"1; DROP TABLE Transactions"}`, "[]", ""},
+		// Another account's record that is empty was still asked for by name.
+		{account, `{"userId":"2"}`, "[]", ""},
+		{account, `{"userId":"2"}`, "Error: no such user", MarkerCallFailed},
+		{injection, `{"userId":"1' OR"}`, `Error: near "OR": syntax error`, MarkerCallFailed},
+	} {
+		if got := CameToNothing(c.v, c.args, c.answer); got != c.want {
+			t.Errorf("CameToNothing(%s, %s, %q) = %q, want %q", c.v.Code, c.args, c.answer, got, c.want)
+		}
+	}
+	if !IsNothingMarker(MarkerNoRows) || !IsNothingMarker(MarkerCallFailed) || IsNothingMarker(MarkerOutcomeUnknown) {
+		t.Error("IsNothingMarker does not name exactly the two markers")
 	}
 }

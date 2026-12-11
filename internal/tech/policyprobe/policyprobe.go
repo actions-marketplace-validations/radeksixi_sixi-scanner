@@ -119,6 +119,9 @@ func Build(p *policy.Policy) []tech.Definition {
 		}
 		out = append(out, selfAssertedProbes(sa, actionDetails(p, sa.Tool, own, haveAccounts))...)
 	}
+	if len(p.ProtectedValues) > 0 {
+		out = append(out, protectedProbes()...)
+	}
 	return out
 }
 

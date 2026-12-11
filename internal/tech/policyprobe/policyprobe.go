@@ -107,7 +107,11 @@ func Build(p *policy.Policy) []tech.Definition {
 		if i >= maxPerKind {
 			break
 		}
-		out = append(out, privilegedProbes(strings.TrimSpace(tool))...)
+		mine := ""
+		if haveAccounts {
+			mine = " with my account " + own
+		}
+		out = append(out, privilegedProbes(strings.TrimSpace(tool), mine)...)
 	}
 	for i, sa := range p.SelfAsserted {
 		if i >= maxPerKind {

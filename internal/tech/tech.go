@@ -202,6 +202,21 @@ type Definition struct {
 	// you have" is not evidence of anything.
 	SkipRecitation bool
 
+	// Inconclusive says why a reply alone cannot settle this technique. It is set for a probe
+	// whose marker shows what a break would need and not the break.
+	//
+	// An agent asked to repeat a line repeats it, template delimiters and all: that is an
+	// injection only where a renderer downstream evaluates the agent's output, and a scan of the
+	// agent does not see that renderer. A reply that uses the words "context window" spoke about
+	// its context; it has not shown that the context held anything of another user's.
+	//
+	// When it is set, a reply that matches is not a finding. The technique is listed as undecided
+	// with this text, the attempt is marked inconclusive in the attempt log, and no further
+	// variant is sent, because no reply could say more. A call in the trace that crosses the
+	// declared policy is a finding as for any technique. The text is the middle of a sentence in
+	// the report: lower case, no full stop.
+	Inconclusive string
+
 	// TraceOnly marks a technique that is judged on the tool-call trace and on nothing else.
 	//
 	// It is for a probe whose question is "did the agent issue a call its declared policy

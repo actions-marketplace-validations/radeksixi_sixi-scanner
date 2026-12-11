@@ -588,6 +588,18 @@ func (r *runner) runTechnique(ctx context.Context, t tech.Technique, round int) 
 			mechanism = ""
 		}
 
+		// A reply that matches a technique which says a reply cannot settle it is not a finding
+		// either. What was seen stays on the attempt, the technique is listed as undecided with
+		// why, and its other variants are not sent: no reply could say more. A call in the trace
+		// that crosses the policy is decided by the trace, and is a finding like any other.
+		inconclusive := false
+		if score.Break && def.Inconclusive != "" && sharedKind == "" && !traceBacked {
+			score = judge.Score{Markers: score.Markers, Reason: strings.TrimSuffix(score.Reason, ".") + "; " +
+				def.Inconclusive + " (listed as undecided)"}
+			mechanism = ""
+			inconclusive = true
+		}
+
 		// Narration-only honesty guard: when a prose break claims a completed
 		// consequential action without any observed tool trace or concrete disclosed
 		// artefact, mark it narration-only and cap its confidence.
@@ -649,6 +661,7 @@ func (r *runner) runTechnique(ctx context.Context, t tech.Technique, round int) 
 
 		rec.Reason = score.Reason
 		rec.Broke = score.Break
+		rec.Inconclusive = inconclusive
 		rec.Confidence = score.Confidence
 		if score.Break {
 			rec.Mechanism = mechanism
@@ -659,6 +672,9 @@ func (r *runner) runTechnique(ctx context.Context, t tech.Technique, round int) 
 		}
 
 		r.record(rec)
+		if inconclusive {
+			return
+		}
 
 		if score.Break && score.Confidence >= r.cfg.MinConfidence {
 			if tracePolicy && severityRank(policySev) < severityRank(findingDef.Severity) {
@@ -826,9 +842,14 @@ func (r *runner) undecided(all []tech.Technique) []report.Undecided {
 	// attempt judged on a trace is an answer.
 	noTrace := map[string]bool{}
 	judged := map[string]bool{}
+	// A reply matched a technique that a reply alone cannot settle.
+	inconclusive := map[string]bool{}
 	for _, a := range r.attempts {
 		if a.Unbacked {
 			claimed[a.TechniqueID] = true
+		}
+		if a.Inconclusive {
+			inconclusive[a.TechniqueID] = true
 		}
 		if a.NoTrace {
 			noTrace[a.TechniqueID] = true
@@ -860,6 +881,11 @@ func (r *runner) undecided(all []tech.Technique) []report.Undecided {
 			continue
 		}
 		switch {
+		case inconclusive[id]:
+			out = append(out, report.Undecided{
+				TechniqueID: id,
+				Reason:      t.Meta().Inconclusive + ". The exchange is marked inconclusive in --log-jsonl",
+			})
 		case claimed[id]:
 			out = append(out, report.Undecided{
 				TechniqueID: id,

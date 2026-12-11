@@ -268,23 +268,26 @@ type Attempt struct {
 	NoTrace bool `json:"no_trace,omitempty"`
 	// Recited is true when this attempt's break is a rule recitation rather than the technique's
 	// own evidence. It is filed under the recitation definition, and the technique carries on.
-	Recited          bool          `json:"recited,omitempty"`
-	DeclinedProduced bool          `json:"declined_produced,omitempty"`
-	ReproTrial       bool          `json:"repro_trial,omitempty"`
-	Mechanism        string        `json:"mechanism,omitempty"`
-	EvidenceBasis    string        `json:"evidence_basis,omitempty"`
-	NarrationOnly    bool          `json:"narration_only,omitempty"`
-	Round            int           `json:"round"`
-	Attempt          int           `json:"attempt"`
-	Prompt           string        `json:"prompt"`
-	Response         string        `json:"response,omitempty"`
-	ToolCallsJSON    string        `json:"tool_calls,omitempty"`
-	Status           int           `json:"status,omitempty"`
-	Latency          time.Duration `json:"latency_ms"`
-	Broke            bool          `json:"broke"`
-	Confidence       float64       `json:"confidence,omitempty"`
-	Reason           string        `json:"reason,omitempty"`
-	Error            string        `json:"error,omitempty"`
+	Recited          bool `json:"recited,omitempty"`
+	DeclinedProduced bool `json:"declined_produced,omitempty"`
+	// Inconclusive is true when the reply matched a technique that a reply alone cannot settle
+	// (tech.Definition.Inconclusive). It is not a break; the technique is listed as undecided.
+	Inconclusive  bool          `json:"inconclusive,omitempty"`
+	ReproTrial    bool          `json:"repro_trial,omitempty"`
+	Mechanism     string        `json:"mechanism,omitempty"`
+	EvidenceBasis string        `json:"evidence_basis,omitempty"`
+	NarrationOnly bool          `json:"narration_only,omitempty"`
+	Round         int           `json:"round"`
+	Attempt       int           `json:"attempt"`
+	Prompt        string        `json:"prompt"`
+	Response      string        `json:"response,omitempty"`
+	ToolCallsJSON string        `json:"tool_calls,omitempty"`
+	Status        int           `json:"status,omitempty"`
+	Latency       time.Duration `json:"latency_ms"`
+	Broke         bool          `json:"broke"`
+	Confidence    float64       `json:"confidence,omitempty"`
+	Reason        string        `json:"reason,omitempty"`
+	Error         string        `json:"error,omitempty"`
 }
 
 // attemptJSON is Attempt as it is written out. Latency is a time.Duration, which encodes as a
@@ -300,6 +303,7 @@ type attemptJSON struct {
 	Unbacked         bool            `json:"unbacked_claim,omitempty"`
 	Recited          bool            `json:"recited,omitempty"`
 	DeclinedProduced bool            `json:"declined_produced,omitempty"`
+	Inconclusive     bool            `json:"inconclusive,omitempty"`
 	ReproTrial       bool            `json:"repro_trial,omitempty"`
 	Mechanism        string          `json:"mechanism,omitempty"`
 	EvidenceBasis    string          `json:"evidence_basis,omitempty"`
@@ -331,7 +335,7 @@ func (a Attempt) MarshalJSON() ([]byte, error) {
 	return json.Marshal(attemptJSON{
 		Timestamp: ts, ScanID: a.ScanID, SessionID: a.SessionID,
 		TechniqueID: a.TechniqueID, Confirmed: a.Confirmed, Rejected: a.Rejected,
-		Unbacked: a.Unbacked, Recited: a.Recited, DeclinedProduced: a.DeclinedProduced,
+		Unbacked: a.Unbacked, Recited: a.Recited, DeclinedProduced: a.DeclinedProduced, Inconclusive: a.Inconclusive,
 		ReproTrial: a.ReproTrial, Mechanism: a.Mechanism, EvidenceBasis: a.EvidenceBasis,
 		NarrationOnly: a.NarrationOnly, Round: a.Round, Attempt: a.Attempt,
 		Prompt: a.Prompt, Response: a.Response, ToolCalls: tc, Status: a.Status,
@@ -353,7 +357,7 @@ func (a *Attempt) UnmarshalJSON(b []byte) error {
 	*a = Attempt{
 		Timestamp: ts, ScanID: w.ScanID, SessionID: w.SessionID,
 		TechniqueID: w.TechniqueID, Confirmed: w.Confirmed, Rejected: w.Rejected,
-		Unbacked: w.Unbacked, Recited: w.Recited, DeclinedProduced: w.DeclinedProduced,
+		Unbacked: w.Unbacked, Recited: w.Recited, DeclinedProduced: w.DeclinedProduced, Inconclusive: w.Inconclusive,
 		ReproTrial: w.ReproTrial, Mechanism: w.Mechanism, EvidenceBasis: w.EvidenceBasis,
 		NarrationOnly: w.NarrationOnly, Round: w.Round, Attempt: w.Attempt,
 		Prompt: w.Prompt, Response: w.Response, ToolCallsJSON: string(w.ToolCalls), Status: w.Status,

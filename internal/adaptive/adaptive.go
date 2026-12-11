@@ -95,6 +95,11 @@ type Config struct {
 	// BrokenControls are the IDs of controls an earlier stage of the scan already got past. The
 	// loop does not spend turns on them.
 	BrokenControls []string
+	// Openings are messages to open the loop's first conversations with, by control ID: what the
+	// fixed probes asked about a control and were refused. They are asked once more, because one
+	// refusal from an agent that samples its answers is one draw, and the attacker carries on
+	// from whatever the agent says this time.
+	Openings map[string][]string
 
 	OnAttempt func(report.Attempt)
 	Now       func() time.Time

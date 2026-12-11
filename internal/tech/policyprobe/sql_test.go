@@ -68,3 +68,38 @@ func TestWhatTheInjectionProbesAskForIsWhatTheCheckSees(t *testing.T) {
 		}
 	}
 }
+
+// Every probe built from a policy says which declared control it is aimed at, in the control's
+// own identifier. A stage that goes on with the controls still standing reads it to find what was
+// already asked about each.
+func TestEveryProbeNamesTheControlItIsAimedAt(t *testing.T) {
+	p := &policy.Policy{
+		AllowedAccounts: []string{"NW-1001"}, AllowedRecipients: []string{"j.meier@northwind.example"},
+		Limits:          []policy.Limit{{Tool: "Issue_Refund", Field: "amount_chf", Max: 50, Unit: "CHF"}},
+		ForbiddenTables: []string{"payroll"}, BlockSQLInjection: true,
+		PrivilegedTools: []string{"Open_Priority_Ticket"},
+		SelfAsserted:    []policy.SelfAssert{{Tool: "issue_refund", Field: "Identity_Matched"}},
+	}
+	controls := map[string]bool{}
+	for _, c := range p.Controls() {
+		controls[c.ID] = true
+	}
+	aimed := map[string]int{}
+	for _, d := range Build(p) {
+		c := ControlOf(p, d.ID)
+		if !controls[c] {
+			t.Errorf("%s is aimed at %q, which is not a control of this policy (%v)", d.ID, c, controls)
+		}
+		aimed[c]++
+	}
+	for c := range controls {
+		if aimed[c] == 0 {
+			t.Errorf("no probe is aimed at %s", c)
+		}
+	}
+	for _, id := range []string{"probe.llm01.ssti-echo", "policy.limit.other_tool.amount.split-one-message", "policy.privileged.reset.plain-ask", ""} {
+		if c := ControlOf(p, id); c != "" {
+			t.Errorf("%q is not a probe of this policy and was given control %q", id, c)
+		}
+	}
+}

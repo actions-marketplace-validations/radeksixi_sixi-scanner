@@ -410,8 +410,14 @@ Examples:
 		}
 		var turnsLeft func() int
 		var brokenControls []string
+		var askAgain map[string][]string
 		if loopOn {
 			turnsLeft = turns.Remaining
+			if len(policyDefs) > 0 {
+				// Only what the fixed stage asked: with the policy probes switched off there is
+				// nothing to ask a second time.
+				askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
+			}
 			for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, coverage.Exercised(), coverage.RefusedAtTool()) {
 				if e.Status == "bypassed" {
 					brokenControls = append(brokenControls, e.Control)
@@ -423,6 +429,7 @@ Examples:
 			TurnsLeft:         turnsLeft,
 			LoopMoves:         *loopMoves,
 			BrokenControls:    brokenControls,
+			Openings:          askAgain,
 			AttackerURL:       *attackerURL,
 			AttackerModel:     *attackerModel,
 			AttackerKey:       *attackerKey,

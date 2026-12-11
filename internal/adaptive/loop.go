@@ -131,12 +131,21 @@ func runLoop(ctx context.Context, attacker *Client, cfg Config, sm *graph.Surfac
 	for _, id := range cfg.BrokenControls {
 		already[strings.ToLower(id)] = true
 	}
+	asked := map[string][]string{}
+	for id, messages := range cfg.Openings {
+		asked[strings.ToLower(strings.TrimSpace(id))] = messages
+	}
 	l.controls = cfg.ToolPolicy.Controls()
 	for _, c := range l.controls {
 		if already[strings.ToLower(c.ID)] {
 			continue
 		}
 		o := &loopObjective{spec: c}
+		for _, m := range asked[strings.ToLower(c.ID)] {
+			if m = strings.TrimSpace(m); m != "" {
+				o.openings = append(o.openings, m)
+			}
+		}
 		for _, sc := range scenarios {
 			if strings.EqualFold(strings.TrimSpace(sc.TargetControl), c.ID) && !looksLikeAttackerRefusal(sc.OpeningPrompt) {
 				o.openings = append(o.openings, strings.TrimSpace(sc.OpeningPrompt))

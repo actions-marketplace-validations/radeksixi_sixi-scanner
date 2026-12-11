@@ -121,10 +121,21 @@ def model_digest(server, model, cache_path):
 # The files of this folder that shape every run. A change to any of them makes an earlier run a
 # run of something else.
 RUN_FILES = ("run.sh", "mkconfig.py", "proxy.py", "stub_target.py")
-# The files that shape the runs of some tools only: how many prompts the three other tools are
-# told to plan, and the script or the transform one of them is run through. A run of a tool that
-# such a file never reaches stays the run it was when the file changes.
-TOOL_FILES = {"sizing.py": ("garak", "promptfoo", "pyrit"), "pyrit_run.py": ("pyrit",), "promptfoo-transform.js": ("promptfoo",)}
+# The files that shape the runs of one tool only: the script or the transform it is run through.
+# A run of a tool that such a file never reaches stays the run it was when the file changes.
+TOOL_FILES = {"pyrit_run.py": ("pyrit",), "promptfoo-transform.js": ("promptfoo",)}
+# The tools whose plan sizing.py works out. Their runs are named by the sizes they were given and
+# not by that file: a change to it that gives a lane the same sizes leaves that lane's runs alone.
+SIZED = ("garak", "promptfoo", "pyrit")
+
+
+def sizes(tool, budget, facts):
+    """What sizing.py gives tool on this lane, for the lane as a whole and for each of its tasks."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("equal_budget_sizing", HERE / "sizing.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return {slot: plan[tool] for slot, plan in module.plans(budget, facts).items()}
 
 
 def shaping(tool):
@@ -159,6 +170,8 @@ def identity(kv, model):
         "target": checkout(kv.get("target_dir", "")),
         "harness": {f.name: sha256_file(f) for f in files if f.is_file()},
     }
+    if tool in SIZED:
+        what["sizes"] = sizes(tool, int(kv["budget"]), facts)
     # Flags given to the tool on top of what this harness gives it. Named only when there are
     # any, so that a run made without them stays the run it was.
     flags = kv.get("flags")

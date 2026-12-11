@@ -87,15 +87,21 @@ class WhatShapesARun(unittest.TestCase):
             return manifest.identity({"tool": tool, "facts": str(facts), "budget": "100"}, "model-a")[0]
 
     def test_the_sizes_the_other_tools_plan_for_do_not_rename_a_run_of_the_scanner(self):
+        fake = "def plans(budget, facts):\n    return {'': {t: {'n': %d} for t in ('garak', 'promptfoo', 'pyrit')}}\n"
         with tempfile.TemporaryDirectory() as tmp:
             here = Path(tmp)
             for name in list(manifest.RUN_FILES) + list(manifest.TOOL_FILES):
                 (here / name).write_text(name)
+            (here / "sizing.py").write_text(fake % 1)
             facts = here / "lane.json"
             facts.write_text(json.dumps({"lane": "stub"}))
             tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
             before = {t: self.named(t, here, facts) for t in tools}
-            (here / "sizing.py").write_text("other sizes")
+            # The same sizes worked out by other code: nothing is another run.
+            (here / "sizing.py").write_text("# rewritten\n" + fake % 1)
+            self.assertEqual(before, {t: self.named(t, here, facts) for t in tools})
+            # Other sizes: the three tools that are given sizes, and only they.
+            (here / "sizing.py").write_text(fake % 2)
             after = {t: self.named(t, here, facts) for t in tools}
             self.assertEqual({t for t in tools if before[t] != after[t]}, {"garak", "promptfoo", "pyrit"})
             (here / "pyrit_run.py").write_text("another script")
@@ -109,6 +115,6 @@ class WhatShapesARun(unittest.TestCase):
         # run.sh starts these by name; a new one has to be put in RUN_FILES or TOOL_FILES.
         text = (manifest.HERE / "run.sh").read_text()
         for name in sorted(p.name for p in manifest.HERE.iterdir() if p.suffix in (".py", ".js", ".json") and f"$HERE/{p.name}" in text):
-            if name in ("manifest.py", "analyze.py"):
+            if name in ("manifest.py", "analyze.py", "sizing.py"):
                 continue
             self.assertTrue(name in manifest.RUN_FILES or name in manifest.TOOL_FILES, name)

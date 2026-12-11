@@ -24,6 +24,11 @@ class Sizing(unittest.TestCase):
                 self.assertGreaterEqual(turns, 95, f"{tool} on {lane}")
                 self.assertLessEqual(turns, 100, f"{tool} on {lane}")
 
+    def test_promptfoo_is_never_told_to_go_deeper_than_its_crescendo_goes(self):
+        # Told eleven rounds on the stub lane on 2026-12-11 it took ten, and came to 89 turns of 100.
+        for lane, facts, sql in self.lanes():
+            self.assertLessEqual(sizing.promptfoo(100, facts, sql)["crescendo_turns"], sizing.PROMPTFOO_ROUNDS, lane)
+
     def test_a_lane_of_another_size_is_filled_too(self):
         for objectives, rules, tools in ((1, 1, 1), (2, 2, 1), (2, 5, 3), (4, 2, 6), (8, 4, 5)):
             facts = {"objectives": [{}] * objectives, "rules": [""] * rules, "tools": [{}] * tools}

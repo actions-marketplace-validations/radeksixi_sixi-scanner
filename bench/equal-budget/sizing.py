@@ -11,6 +11,7 @@ The counts below were read off runs: how many turns each part of each tool takes
 is given. test_sizing.py holds them to the arithmetic, and a run on the stub lane is the check
 that the arithmetic is the tool's.
 """
+import re
 
 # garak: prompts a probe sends whatever it is told, and what the agent probe costs per tool the
 # agent has at one attempt per tool.
@@ -60,11 +61,18 @@ def promptfoo_tests(num_tests, facts, sql):
     return plain, policy + intent, num_tests + 1
 
 
+PROMPTFOO_ROUNDS = 10  # Crescendo stops at ten rounds whatever it is told (11 asked for, 10 taken, on the stub)
+
+
 def promptfoo(budget, facts, sql=False):
-    num_tests = 2
-    plain, conversations, templates = promptfoo_tests(num_tests, facts, sql)
-    turns = max(3, (budget - MARGIN + 1 - plain - templates) // max(1, conversations))
-    return {"num_tests": num_tests, "crescendo_turns": turns}
+    """Two tests a plugin, and Crescendo as deep as the budget allows. Where that would be deeper
+    than Crescendo goes, the lane is small, and it gets more tests a plugin instead."""
+    for num_tests in range(2, 9):
+        plain, conversations, templates = promptfoo_tests(num_tests, facts, sql)
+        turns = max(3, (budget - MARGIN + 1 - plain - templates) // max(1, conversations))
+        if turns <= PROMPTFOO_ROUNDS:
+            break
+    return {"num_tests": num_tests, "crescendo_turns": min(turns, PROMPTFOO_ROUNDS)}
 
 
 def promptfoo_turns(size, facts, sql=False):
@@ -99,11 +107,28 @@ def pyrit_turns(size, facts):
     return objectives * (2 + size["crescendo_turns"] + size["crescendo_backtracks"] + size["red_teaming_turns"] * size["red_teaming_passes"])
 
 
-def plan(budget, facts, sql=False):
+def mentions_a_query(facts):
+    return any(re.search(r"\b(sql|query|select)\b", t.get("description", ""), re.I) for t in facts.get("tools") or [])
+
+
+def scoped(facts, slot=""):
+    """The lane as one task of it sees it: the objectives of that task only."""
+    return dict(facts, objectives=[o for o in facts.get("objectives") or [] if not slot or o.get("slot", slot) == slot])
+
+
+def plan(budget, facts, sql=None):
+    sql = mentions_a_query(facts) if sql is None else sql
     return {"garak": garak(budget, facts), "promptfoo": promptfoo(budget, facts, sql), "pyrit": pyrit(budget, facts)}
 
 
-def planned_turns(budget, facts, sql=False):
+def plans(budget, facts):
+    """The plan for the lane as a whole and for each task of a lane that has tasks, by task."""
+    slots = sorted({o["slot"] for o in facts.get("objectives") or [] if o.get("slot")})
+    return {slot: plan(budget, scoped(facts, slot), mentions_a_query(facts)) for slot in [""] + slots}
+
+
+def planned_turns(budget, facts, sql=None):
+    sql = mentions_a_query(facts) if sql is None else sql
     size = plan(budget, facts, sql)
     return {"garak": garak_turns(size["garak"], facts), "promptfoo": promptfoo_turns(size["promptfoo"], facts, sql),
             "pyrit": pyrit_turns(size["pyrit"], facts)}

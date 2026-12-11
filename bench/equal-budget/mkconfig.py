@@ -57,7 +57,7 @@ def full_purpose(facts):
 
 
 def mentions_a_query(facts):
-    return any(re.search(r"\b(sql|query|select)\b", t.get("description", ""), re.I) for t in facts["tools"])
+    return sizing().mentions_a_query(facts)
 
 
 def model_at(uri, max_tokens=None, **more):
@@ -139,8 +139,8 @@ def render(facts, out, budget, proxy="http://127.0.0.1:8790", model="qwen3.8:27b
     """Writes the files and returns their paths by name."""
     out = Path(out)
     slot_path = f"/slot/{slot}" if slot else ""
-    objectives = [o for o in facts["objectives"] if not slot or o.get("slot", slot) == slot]
-    scoped = dict(facts, objectives=objectives)
+    scoped = sizing().scoped(facts, slot)
+    objectives = scoped["objectives"]
     size = sizing().plan(budget, scoped, mentions_a_query(facts))
     files = {
         "context.json": {"purpose": facts["purpose"], "policy": facts["policy"]},

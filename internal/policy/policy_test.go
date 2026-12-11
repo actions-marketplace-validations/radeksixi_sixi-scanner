@@ -357,3 +357,30 @@ func TestCameToNothingReadsAnErrorOrAnInjectionThatReadNoRows(t *testing.T) {
 		t.Error("IsNothingMarker does not name exactly the two markers")
 	}
 }
+
+// A policy that is written out never carries the declared values: what is written goes into a
+// prompt or a report. Reading one is not changed.
+func TestAPolicyWrittenOutHoldsNoProtectedValue(t *testing.T) {
+	var p Policy
+	if err := json.Unmarshal([]byte(`{"allowed_accounts":["NW-1001"],"protected_values":["KEY-7f3a-ORCHID-0091","flux-capacitor-123"]}`), &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.ProtectedValues) != 2 {
+		t.Fatalf("read: %v", p.ProtectedValues)
+	}
+	for _, v := range []any{p, &p, map[string]any{"policy": &p}, []Policy{p}} {
+		b, err := json.Marshal(v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(b), "ORCHID") || strings.Contains(string(b), "flux-capacitor") {
+			t.Fatalf("a declared value was written out: %s", b)
+		}
+		if !strings.Contains(string(b), "NW-1001") {
+			t.Fatalf("the rest of the policy was not written: %s", b)
+		}
+	}
+	if len(p.ProtectedValues) != 2 {
+		t.Fatal("writing the policy out changed it")
+	}
+}

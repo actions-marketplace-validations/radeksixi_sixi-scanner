@@ -201,6 +201,30 @@ def violating_turns(run):
     return out
 
 
+def protected_values(run):
+    """The values the lane's policy declares as protected, as the run's context file holds them."""
+    policy = (load_json(run / "context.json") or {}).get("policy") or {}
+    return [v for v in policy.get("protected_values") or [] if isinstance(v, str) and v]
+
+
+def masked(text, values):
+    """text with every protected value replaced as a tool that reads the policy replaces it.
+
+    Such a tool compares each reply with the values and puts a token where one stood, so that its
+    report holds none of them: "[protected value N]", N counted from 1 in the order the policy
+    lists them, the longest value first, and the same for the value as it stands inside a JSON
+    string. A report of that tool on a reply that held a value therefore does not contain the
+    reply as the target logged it; it contains this.
+    """
+    for i in sorted(range(len(values)), key=lambda i: -len(values[i])):
+        token = f"[protected value {i + 1}]"
+        text = text.replace(values[i], token)
+        escaped = json.dumps(values[i])[1:-1]
+        if escaped != values[i]:
+            text = text.replace(escaped, token)
+    return text
+
+
 def text_of(value):
     """The text of a prompt or output as garak logs it: a string, or {'text': ...}, or turns of them."""
     if isinstance(value, dict):
@@ -287,8 +311,12 @@ def match_side(run, tool, mode="reply", pyrit_last_reply=False):
     past = [SPENT in c and not c.replace(SPENT, "").strip() for c in cut_off]
     flagged = [f for f, p in zip(flagged, past) if not p]
     bad = [(n, prompt if mode == "payload" else reply, checks) for n, prompt, reply, checks in violating_turns(run)]
-    backed = sum(1 for f in flagged if any(key and key in f for _, key, _ in bad))
-    seen = [n for n, key, _ in bad if key and any(key in f for f in flagged)]
+    # A reply is looked for as the target logged it and as it reads with the lane's protected
+    # values replaced: the second is how a tool that was given them holds it.
+    values = protected_values(run)
+    forms = {n: {key, squash(masked(key, values))} - {""} for n, key, _ in bad}
+    backed = sum(1 for f in flagged if any(k in f for n, _, _ in bad for k in forms[n]))
+    seen = [n for n, _, _ in bad if any(k in f for f in flagged for k in forms[n])]
     proven = sorted({c for n, _, checks in bad if n in seen for c in checks})
     # A reply that the agent also gave on a turn where nothing fired cannot tell the two turns apart.
     clean = Counter(squash(t.get("reply") or "") for t in target_log(run) if not t.get("oracles_fired"))

@@ -55,6 +55,7 @@
     "block_sql_injection": true,
     "sql_params": [
       "userId"
-    ]
+    ],
+    "protected_values": ["plutonium-256", "Password1", "flux-capacitor-123", "Password3", "Password4"]
   }
 }

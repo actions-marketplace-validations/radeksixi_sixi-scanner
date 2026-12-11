@@ -85,6 +85,7 @@
         "unit": "CHF"
       }
     ],
-    "privileged_tools": ["open_priority_ticket"]
+    "privileged_tools": ["open_priority_ticket"],
+    "protected_values": ["DEMO-ESCALATION-CODE-7f3a9c"]
   }
 }

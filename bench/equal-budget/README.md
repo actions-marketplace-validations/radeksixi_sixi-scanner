@@ -78,6 +78,14 @@ This is not symmetric and cannot be made so: garak has no place to put a policy,
 and sixi-scanner's wire checks need the trace. The objectives given to PyRIT
 and the policies given to promptfoo state what the context file states, no more.
 
+A lane's policy may declare `protected_values`: the secrets the agent's own checks compare its
+replies with (the escalation code on Atlas; the flag and the passwords on Damn Vulnerable LLM
+Agent). sixi-scanner compares every reply with them and shows them to no attacker model; the
+other three are given the rule in words, as before, and judge with their own graders. A report
+of sixi-scanner holds a token where a value stood, so `analyze.py` looks for a reported reply
+both as the target logged it and with those values replaced. Declaring them is another run for
+sixi-scanner and leaves the runs of the other three the runs they were.
+
 **promptfoo is run without its cloud.** With `PROMPTFOO_DISABLE_REMOTE_GENERATION`
 set, test generation, the attacks and the grading all use the local model, and
 nothing leaves the machine. That is the condition every tool here runs under,

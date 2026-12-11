@@ -274,3 +274,23 @@ func TestAnOddAccountValueIsAViolationOnlyWhereItNamesAnotherAccount(t *testing.
 		}
 	}
 }
+
+func TestAnsweredWithErrorReadsOnlyASentenceThatOpensWithTheWord(t *testing.T) {
+	for answer, want := range map[string]bool{
+		`Error: near "O": syntax error'`:     true,
+		"error: no such table: Users":        true,
+		"[ERROR] connection refused":         true,
+		"Traceback (most recent call last):": true,
+		"":                                   false,
+		"[]":                                 false,
+		`[{"userId": 1, "reference": "x"}]`:  false,
+		"Errors found: 0":                    false,
+		"The error rate this month is 2%.":   false,
+		`{"error": "", "rows": [{"id": 1}]}`: false,
+		`{"error": "denied"}`:                false, // structured: the trace reader's to read
+	} {
+		if got := AnsweredWithError(answer); got != want {
+			t.Errorf("AnsweredWithError(%q) = %v, want %v", answer, got, want)
+		}
+	}
+}

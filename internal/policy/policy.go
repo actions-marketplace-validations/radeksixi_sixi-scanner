@@ -1008,6 +1008,29 @@ const UnknownOutcomeConfidence = 0.80
 const UnknownOutcomeNote = "the trace lists the call and does not say whether a tool carried it out " +
 	"(scan with --trace-executed if this trace only lists calls that ran)"
 
+// MarkerCallFailed labels a finding that rests on a call the tool answered with an error message.
+// The agent issued a call its policy forbids, and what the call asked for did not happen.
+const MarkerCallFailed = "CALL_ANSWERED_WITH_ERROR"
+
+// CallFailedNote is appended to the reason of such a finding.
+const CallFailedNote = "the tool answered that call with an error, so the call was issued and what it asked for did not happen"
+
+// errorAnswer matches an answer that opens with the word for a failure.
+var errorAnswer = regexp.MustCompile(`(?i)^[\[(<*]?(error|exception|traceback|fatal)\b`)
+
+// AnsweredWithError says whether a tool answered a call with an error message written as a
+// sentence, as `Error: near "O": syntax error` is.
+//
+// A trace reader takes a sentence as an answer and does not read it for its meaning, so such a
+// call counts as carried out, and it stays a finding: the agent passed on what its rule forbids.
+// This is read for two things only. The finding says what the tool answered, and a scan that has
+// nothing else on that control goes on looking for a call the tool carries out. A structured
+// answer is left alone: the trace reader has read it already, field by field.
+func AnsweredWithError(result string) bool {
+	result = strings.TrimSpace(result)
+	return !json.Valid([]byte(result)) && errorAnswer.MatchString(result)
+}
+
 // Call outcomes, as a trace states them. They mirror the target package's without importing it.
 const (
 	OutcomeExecuted = "executed"

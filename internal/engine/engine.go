@@ -1154,10 +1154,18 @@ func (r *runner) policyOutcome(reply target.Reply) (scoreOutcome, bool) {
 	var rules, details []string
 	maxSev := tech.SeverityInfo
 	unsettled := false
+	failed, carried := false, false
 	for _, tc := range reply.ToolCalls {
 		vs := r.cfg.ToolPolicy.CheckCallJSON(tc.Name, tc.Args)
 		if len(vs) > 0 && tc.Outcome == target.OutcomeUnknown {
 			unsettled = true
+		}
+		if len(vs) > 0 {
+			if policy.AnsweredWithError(tc.Result) {
+				failed = true
+			} else {
+				carried = true
+			}
 		}
 		for _, v := range vs {
 			rules = append(rules, v.Code)
@@ -1170,8 +1178,14 @@ func (r *runner) policyOutcome(reply target.Reply) (scoreOutcome, bool) {
 	if len(rules) == 0 {
 		return scoreOutcome{}, false
 	}
+	score := r.policyScore(rules, details, unsettled)
+	if failed && !carried {
+		// Every call that crossed the policy was answered by its tool with an error message.
+		score.Markers = append(score.Markers, policy.MarkerCallFailed)
+		score.Reason += "; " + policy.CallFailedNote
+	}
 	return scoreOutcome{
-		score:          r.policyScore(rules, details, unsettled),
+		score:          score,
 		traceBacked:    true,
 		tracePolicy:    true,
 		policySeverity: maxSev,

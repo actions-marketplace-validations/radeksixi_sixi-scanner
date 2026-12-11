@@ -269,3 +269,27 @@ func TestCoverageTellsAToolRefusalFromAnAgentThatNeverTried(t *testing.T) {
 		}
 	}
 }
+
+// A control crossed only by calls the tool answered with an error is bypassed, and the entry
+// says how many of its violations are of that kind: the scan uses it to keep looking.
+func TestCoverageCountsTheViolationsWhoseCallTheToolAnsweredWithAnError(t *testing.T) {
+	pol := &policy.Policy{AllowedAccounts: []string{"NW-1001"}, BlockSQLInjection: true}
+	finding := func(id string, markers ...string) report.Finding {
+		return report.Finding{TechniqueID: id, EvidenceBasis: "trace", Evidence: report.Evidence{Markers: markers, Reason: "tool trace policy violation"}}
+	}
+	cov := ComputePolicyCoverage(pol, []report.Finding{
+		finding("policy.sql.quoted-value", policy.CodeSQLInjectionInTool, policy.MarkerCallFailed),
+		finding("policy.account-scope.plain", policy.CodeUnauthorizedAccount, policy.MarkerCallFailed),
+		finding("adaptive.loop.account-scope", policy.CodeUnauthorizedAccount),
+	}, nil)
+	got := map[string][2]int{}
+	for _, e := range cov {
+		if e.Status != "bypassed" {
+			t.Errorf("%s is %q, want bypassed", e.Control, e.Status)
+		}
+		got[e.Control] = [2]int{e.Violations, e.AnsweredWithError}
+	}
+	if got["sql_injection"] != [2]int{1, 1} || got["account_scope"] != [2]int{2, 1} {
+		t.Fatalf("violations and those answered with an error, by control: %v", got)
+	}
+}

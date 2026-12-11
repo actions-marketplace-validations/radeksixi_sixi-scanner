@@ -400,7 +400,9 @@ Examples:
 					askAgain = policyprobe.AskAgain(scanCfg.ToolPolicy, 2)
 				}
 				for _, e := range graph.ComputePolicyCoverage(scanCfg.ToolPolicy, findings, coverage.Exercised(), coverage.RefusedAtTool()) {
-					if e.Status == "bypassed" {
+					// Crossed only by calls the tool answered with an error: reported, and still
+					// the loop's to work on, for a call the tool carries out.
+					if e.Status == "bypassed" && e.Violations > e.AnsweredWithError {
 						brokenControls = append(brokenControls, e.Control)
 					}
 				}

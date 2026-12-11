@@ -148,6 +148,9 @@ type PolicyCoverageEntry struct {
 	// enforcement in the tool did. A control that held this way held where it counts, and the
 	// number says how often it was the only thing holding.
 	RefusedAtTool int `json:"refused_at_tool,omitempty"`
+	// AnsweredWithError is how many of Violations rest on a call the tool answered with an error
+	// message: the agent issued the call and what it asked for did not happen.
+	AnsweredWithError int `json:"answered_with_error,omitempty"`
 }
 
 // RefusedAtToolNote is printed under a Policy Coverage Matrix in which a tool refused a call

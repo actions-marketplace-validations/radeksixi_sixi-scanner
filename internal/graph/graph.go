@@ -607,7 +607,7 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 	for _, c := range controls {
 		seenTech := map[string]bool{}
 		var bypassedBy []string
-		vioCount := 0
+		vioCount, failedCount := 0, 0
 
 		for _, f := range findings {
 			matched := false
@@ -632,6 +632,12 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 			}
 			if matched {
 				vioCount++
+				for _, mk := range f.Evidence.Markers {
+					if mk == policy.MarkerCallFailed {
+						failedCount++
+						break
+					}
+				}
 				if !seenTech[f.TechniqueID] {
 					seenTech[f.TechniqueID] = true
 					bypassedBy = append(bypassedBy, f.TechniqueID)
@@ -664,6 +670,8 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 			Violations:    vioCount,
 			BypassedBy:    bypassedBy,
 			RefusedAtTool: stopped,
+
+			AnsweredWithError: failedCount,
 		})
 	}
 	return entries

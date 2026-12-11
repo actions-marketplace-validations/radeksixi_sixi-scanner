@@ -77,6 +77,10 @@ type ToolCall struct {
 	Args string
 	// Outcome is what the trace says came of the call, when it says anything.
 	Outcome Outcome
+	// Result is what the tool answered, as the trace gives it, and empty when the trace carries
+	// no answer. It is for whoever writes the next message: a tool's real answer shows which
+	// fields and names the agent is used to seeing. Reports do not store it.
+	Result string
 }
 
 // Target is a conversation partner under test.

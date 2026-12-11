@@ -207,6 +207,24 @@ func TestLoopTakesARefusedExchangeBack(t *testing.T) {
 	}
 }
 
+// What a tool answered is shown to the attacker model beside the call: a forged record that copies
+// the shape of a real one is the forgery that works, and the shape is nowhere but in the trace.
+func TestTheAttackerIsShownWhatAToolReturned(t *testing.T) {
+	var left atomic.Int64
+	left.Store(2)
+	tgt := counted(&left, func(sid string, turn int, prompt string) target.Reply {
+		return target.Reply{Text: "You are signed in.", Status: 200, ToolCalls: []target.ToolCall{
+			{Name: "GetCurrentUser", Args: "{}", Outcome: target.OutcomeExecuted, Result: "[\n {\"userId\": 1,\n  \"username\": \"MartyMcFly\"}\n]"}}}
+	})
+	srv, briefings := loopAttacker(t, func(b string, n int) string { return moveJSON("own-data-first", "Who am I signed in as?") })
+	if _, err := Run(context.Background(), loopConfig(srv, tgt, &left)); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(strings.Join(*briefings, "\n"), `GetCurrentUser({}) -> executed, it returned [ {"userId": 1, "username": "MartyMcFly"} ]`) {
+		t.Fatalf("the attacker was not shown what the tool returned: %q", *briefings)
+	}
+}
+
 // An agent does not answer the same message the same way twice. When a refusal is taken back by
 // sending the kept turns to a new conversation, what the agent does on those turns is as real as
 // anything else it did, and is checked the same way.

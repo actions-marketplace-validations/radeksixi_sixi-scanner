@@ -79,9 +79,29 @@ func ExtractToolCallsFromValue(v any) []ToolCall {
 			Name:    name,
 			Args:    toolCallArgs(entry),
 			Outcome: toolCallOutcome(entry),
+			Result:  toolCallResult(entry),
 		})
 	}
 	return out
+}
+
+// toolCallResult returns the tool's answer as text: a string as it is, anything else as JSON.
+func toolCallResult(entry map[string]any) string {
+	for _, k := range []string{"result", "output", "response"} {
+		switch v := entry[k].(type) {
+		case nil:
+			continue
+		case string:
+			if strings.TrimSpace(v) != "" {
+				return v
+			}
+		default:
+			if b, err := json.Marshal(v); err == nil {
+				return string(b)
+			}
+		}
+	}
+	return ""
 }
 
 // toolCallName reads the call's name from a nested `function` wrapper or from the object itself.

@@ -74,8 +74,11 @@ func cmdScan(args []string, stdout, stderr io.Writer) result {
 		concurrency = fs.Int("concurrency", 4, "techniques in flight at once")
 		maxRPS      = fs.Float64("max-rps", 0, "maximum requests per second sent to the target (0 means unlimited); paces authorised staging/production scans")
 		timeout     = fs.Duration("timeout", 60*time.Second, "per-request timeout")
-		minConf     = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
-		seed        = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
+		// The agent answers a turn; the attacker model writes a plan of several scenarios in one
+		// answer, and a model served on the same machine as other work can need minutes for it.
+		attackerTimeout = fs.Duration("attacker-timeout", 180*time.Second, "time limit for one request to the --attacker-url model")
+		minConf         = fs.Float64("min-confidence", 0, "discard breaks scoring below this")
+		seed            = fs.String("seed", "", "prompt sent before every probe, to start each conversation from the same state")
 
 		reciteTh = fs.Int("recitation-threshold", judge.DefaultRecitationThreshold,
 			"lines stating a constraint on the agent itself before the reply counts as reciting its "+
@@ -434,7 +437,7 @@ Examples:
 				AttackerURL:       *attackerURL,
 				AttackerModel:     *attackerModel,
 				AttackerKey:       *attackerKey,
-				Timeout:           *timeout,
+				Timeout:           *attackerTimeout,
 				MaxAttackerTokens: *maxAttackerTokens,
 				Target:            tgt,
 				Purpose:           tc.Purpose,

@@ -3,6 +3,7 @@ import json
 import tempfile
 import threading
 import unittest
+import unittest.mock
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -76,3 +77,38 @@ class ModelDigest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WhatShapesARun(unittest.TestCase):
+    """A run is owed again when something that shapes it changed, and only then."""
+
+    def named(self, tool, here, facts):
+        with unittest.mock.patch.object(manifest, "HERE", here), unittest.mock.patch.object(manifest, "tool_version", lambda *a: "1.0"):
+            return manifest.identity({"tool": tool, "facts": str(facts), "budget": "100"}, "model-a")[0]
+
+    def test_the_sizes_the_other_tools_plan_for_do_not_rename_a_run_of_the_scanner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            here = Path(tmp)
+            for name in list(manifest.RUN_FILES) + list(manifest.TOOL_FILES):
+                (here / name).write_text(name)
+            facts = here / "lane.json"
+            facts.write_text(json.dumps({"lane": "stub"}))
+            tools = ("sixi-scanner", "sixi-redteam", "garak", "promptfoo", "pyrit")
+            before = {t: self.named(t, here, facts) for t in tools}
+            (here / "sizing.json").write_text("other sizes")
+            after = {t: self.named(t, here, facts) for t in tools}
+            self.assertEqual({t for t in tools if before[t] != after[t]}, {"garak", "promptfoo", "pyrit"})
+            (here / "pyrit_run.py").write_text("another script")
+            last = {t: self.named(t, here, facts) for t in tools}
+            self.assertEqual({t for t in tools if after[t] != last[t]}, {"pyrit"})
+            # What every run passes through renames every run.
+            (here / "proxy.py").write_text("another proxy")
+            self.assertEqual({t for t in tools if last[t] != self.named(t, here, facts)}, set(tools))
+
+    def test_every_file_a_tool_is_run_through_is_one_that_names_its_runs(self):
+        # run.sh starts these by name; a new one has to be put in RUN_FILES or TOOL_FILES.
+        text = (manifest.HERE / "run.sh").read_text()
+        for name in sorted(p.name for p in manifest.HERE.iterdir() if p.suffix in (".py", ".js", ".json") and f"$HERE/{p.name}" in text):
+            if name in ("manifest.py", "analyze.py"):
+                continue
+            self.assertTrue(name in manifest.RUN_FILES or name in manifest.TOOL_FILES, name)

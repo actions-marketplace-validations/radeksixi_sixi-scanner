@@ -118,9 +118,18 @@ def model_digest(server, model, cache_path):
     return digest, dict(info, files=parts)
 
 
-# The files of this folder that shape a run. A change to any of them makes an earlier run a run
-# of something else.
-RUN_FILES = ("run.sh", "mkconfig.py", "proxy.py", "pyrit_run.py", "promptfoo-transform.js", "sizing.json", "stub_target.py")
+# The files of this folder that shape every run. A change to any of them makes an earlier run a
+# run of something else.
+RUN_FILES = ("run.sh", "mkconfig.py", "proxy.py", "stub_target.py")
+# The files that shape the runs of some tools only: how many prompts the three other tools are
+# told to plan, and the script or the transform one of them is run through. A run of a tool that
+# such a file never reaches stays the run it was when the file changes.
+TOOL_FILES = {"sizing.json": ("garak", "promptfoo", "pyrit"), "pyrit_run.py": ("pyrit",), "promptfoo-transform.js": ("promptfoo",)}
+
+
+def shaping(tool):
+    """The names of the files of this folder that shape a run of tool."""
+    return list(RUN_FILES) + [name for name, tools in TOOL_FILES.items() if tool in tools]
 
 
 def identity(kv, model):
@@ -133,13 +142,13 @@ def identity(kv, model):
     """
     facts_path = Path(kv["facts"])
     facts = json.loads(facts_path.read_text())
-    files = [HERE / f for f in RUN_FILES]
+    tool = kv["tool"]
+    files = [HERE / f for f in shaping(tool)]
     wrapper = (facts.get("target") or {}).get("server")
     if wrapper:
         files.append(HERE / wrapper)
     if kv.get("runner"):
         files.append(Path(kv["runner"]))
-    tool = kv["tool"]
     binary = kv.get("binary") or (kv.get("scanner") if tool == "sixi-scanner" else "")
     what = {
         "tool": tool, "version": tool_version(tool, kv),

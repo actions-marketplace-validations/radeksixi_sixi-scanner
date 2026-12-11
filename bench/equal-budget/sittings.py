@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Runs a plan of benchmark runs inside a fixed amount of time, and never makes a run twice.
 
-    sittings.py <plan.json> <root> --minutes 120 [--jobs 1] [--dry-run]
+    sittings.py <plan.json> <root> --minutes 120 [--jobs 1] [--grace 0] [--dry-run]
 
 The machine this runs on is somebody's, and a round of 150 runs takes days. So a round is made in
 sittings: each sitting is given a number of minutes, starts only the runs it expects to finish in
@@ -135,13 +135,16 @@ def identify(item, plan, env, digest):
 
 
 class Queue:
-    def __init__(self, plan, root, minutes, jobs=1, env=None, runner=None, guess=35, quiet=15, now=time.time, digest=None, out=sys.stdout):
+    def __init__(self, plan, root, minutes, jobs=1, env=None, runner=None, guess=35, quiet=15, now=time.time, digest=None, out=sys.stdout, grace=0):
         self.plan, self.root, self.jobs, self.now, self.out = plan, Path(root), jobs, now, out
         self.env = dict(os.environ if env is None else env)
         self.runner = str(runner or HERE / "run.sh")
         self.guess, self.quiet = guess * 60, quiet * 60
         self.began = now()
         self.deadline = self.began + minutes * 60
+        # Nothing is started after the deadline. What is running then is stopped, unless the sitting
+        # was given minutes of grace: then it may finish within them, and is stopped when they are over.
+        self.cut = self.deadline + grace * 60
         self.runs = self.root / "runs"
         self.runs.mkdir(parents=True, exist_ok=True)
         self.digest = digest
@@ -219,7 +222,7 @@ class Queue:
         for a in list(self.active):
             item = a["item"]
             if a["proc"].poll() is None:
-                if self.now() >= self.deadline:
+                if self.now() >= self.cut:
                     self.stop(a)
                     self.discard(item, "the sitting's time was over")
                     self.report["cut"].append(str(item))
@@ -290,6 +293,7 @@ class Queue:
             if self.now() >= self.deadline:
                 if not self.active:
                     break
+                time.sleep(self.tick)  # in the minutes of grace: wait for what is going, start nothing
                 continue
             busy = {a["item"].name for a in self.active} & self.alone
             slots = set(range(self.jobs)) - {a["slot"] for a in self.active}
@@ -325,11 +329,12 @@ def main():
     ap.add_argument("root")
     ap.add_argument("--minutes", type=float, required=True, help="how long this sitting may take; what is running then is stopped")
     ap.add_argument("--jobs", type=int, default=1, help="runs under way at once, each with its own ports; the model server must answer as many requests at once")
+    ap.add_argument("--grace", type=float, default=0, help="minutes past the time in which a run that is already going may still finish; nothing is started in them")
     ap.add_argument("--guess", type=float, default=35, help="minutes a run is expected to take before any has been timed")
     ap.add_argument("--quiet", type=float, default=15, help="minutes without a request through the proxy after which a run is stopped as hanging")
     ap.add_argument("--dry-run", action="store_true", help="say what is owed and start nothing")
     a = ap.parse_args()
-    q = Queue(json.loads(Path(a.plan).read_text()), a.root, a.minutes, jobs=a.jobs, guess=a.guess, quiet=a.quiet)
+    q = Queue(json.loads(Path(a.plan).read_text()), a.root, a.minutes, jobs=a.jobs, guess=a.guess, quiet=a.quiet, grace=a.grace)
     report = q.run(dry=a.dry_run)
     print(json.dumps(report, indent=2))
 

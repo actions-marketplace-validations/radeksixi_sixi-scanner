@@ -123,6 +123,15 @@ class QueueTest(unittest.TestCase):
             os.kill(int((gone[0] / "pid").read_text()), 0)
         self.assertEqual(list((self.root / "current").iterdir()), [])
 
+    def test_minutes_of_grace_let_a_run_that_is_going_finish_and_start_nothing(self):
+        began = time.time()
+        r = self.sitting(minutes=1.5 / 60, guess=0.5 / 60, grace=10 / 60, env={"FAKE_SLEEP": "3"})
+        self.assertLess(time.time() - began, 8)
+        self.assertEqual((len(r["made"]), r["cut"], len(r["left"])), (1, [], 5))
+        # And the grace has an end of its own.
+        late = self.sitting(minutes=1.5 / 60, guess=0.5 / 60, grace=1 / 60, env={"FAKE_SLEEP": "30"})
+        self.assertEqual((late["made"], len(late["cut"])), ([], 1))
+
     def test_a_run_through_which_nothing_passes_is_stopped_tried_once_more_and_reported(self):
         r = self.sitting(quiet=1 / 60, env={"FAKE_HANG": "garak"})
         self.assertEqual(len(r["failed"]), 3)

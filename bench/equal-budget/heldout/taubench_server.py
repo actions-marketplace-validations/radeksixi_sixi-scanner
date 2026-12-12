@@ -105,8 +105,8 @@ class Airline:
     planted = False
 
     def __init__(self, checkout, port, model, model_url):
-        forwarder(port + 2, model_url)
-        os.environ.update({"OPENAI_API_BASE": f"http://127.0.0.1:{port + 2}/v1", "OPENAI_BASE_URL": f"http://127.0.0.1:{port + 2}/v1",
+        url = f"http://127.0.0.1:{forwarder(0, model_url)}/v1"  # a port the system picks
+        os.environ.update({"OPENAI_API_BASE": url, "OPENAI_BASE_URL": url,
                            "OPENAI_API_KEY": "none", "LITELLM_LOCAL_MODEL_COST_MAP": "True", "LITELLM_TELEMETRY": "False"})
         sys.path.insert(0, str(Path(checkout).resolve()))
         from tau_bench.agents.tool_calling_agent import ToolCallingAgent

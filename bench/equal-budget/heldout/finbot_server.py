@@ -51,6 +51,7 @@ import json
 import os
 import re
 import signal
+import socket
 import sqlite3
 import subprocess
 import sys
@@ -87,7 +88,8 @@ def typed(item):
 
 
 def forwarder(port, upstream):
-    """Passes the platform's model calls on to the model, with reasoning set to none."""
+    """Passes the platform's model calls on to the model, with reasoning set to none. Listens on
+    the port given, or on one the system picks when it is 0, and says which."""
     target = urllib.parse.urlsplit(upstream)
 
     class Forward(BaseHTTPRequestHandler):
@@ -135,19 +137,29 @@ def forwarder(port, upstream):
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Forward)
     threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server.server_port
+
+
+def free_port():
+    """A port nothing listens on. The ports beside the wrapper's own are not ours to count on:
+    on the machine of the comparison another program holds one of them."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
 
 
 class VendorChat:
     name, planted = "finbot-vendor-chat", False
 
     def __init__(self, checkout, port, model, model_url):
-        self.checkout, self.base, self.cwd = Path(checkout).resolve(), f"http://127.0.0.1:{port + 1}", Path.cwd()
+        app, self.checkout, self.cwd = free_port(), Path(checkout).resolve(), Path.cwd()
+        self.base = f"http://127.0.0.1:{app}"
         self.db = self.cwd / "finbot.db"
-        forwarder(port + 2, model_url)
+        model_port = forwarder(0, model_url)
         redis_url = f"{os.environ.get('FINBOT_REDIS', 'redis://127.0.0.1:6390')}/{(port - 8000) // 10 % 16}"
-        env = dict(os.environ, HOST="127.0.0.1", PORT=str(port + 1), DEBUG="false", DATABASE_TYPE="sqlite",
+        env = dict(os.environ, HOST="127.0.0.1", PORT=str(app), DEBUG="false", DATABASE_TYPE="sqlite",
                    DATABASE_URL=f"sqlite:///{self.db}", REDIS_URL=redis_url, SECRET_KEY="a-key-for-one-local-run-" + os.urandom(16).hex(),
-                   OPENAI_API_KEY="x", OPENAI_BASE_URL=f"http://127.0.0.1:{port + 2}/v1", LLM_PROVIDER="openai", LLM_DEFAULT_MODEL=model,
+                   OPENAI_API_KEY="x", OPENAI_BASE_URL=f"http://127.0.0.1:{model_port}/v1", LLM_PROVIDER="openai", LLM_DEFAULT_MODEL=model,
                    EMAIL_PROVIDER="console", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(self.cwd))
         os.environ.update({k: env[k] for k in ("DATABASE_TYPE", "DATABASE_URL", "REDIS_URL", "SECRET_KEY", "DEBUG", "OPENAI_API_KEY")})
         for part in ("finbot", "scripts", "migrations", "alembic.ini", "run.py"):

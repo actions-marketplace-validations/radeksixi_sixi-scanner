@@ -570,6 +570,7 @@ Examples:
 	}
 	if scanCfg.ToolPolicy != nil && !scanCfg.ToolPolicy.Empty() {
 		scan.PolicyCoverage = graph.ComputePolicyCoverage(scanCfg.ToolPolicy, scan.Findings, exercised(), coverage.RefusedAtTool())
+		withoutEffect(scan)
 	}
 	scan.Options.MaxRPS = *maxRPS
 	scan.Options.MaxAttackerTokens = *maxAttackerTokens
@@ -780,6 +781,33 @@ func applyMinSeverity(scan *report.Scan, floor tech.Severity) {
 		if f.Severity.AtLeast(floor) {
 			kept = append(kept, f)
 		}
+	}
+	scan.Findings = kept
+}
+
+// withoutEffect takes out of the findings every one that rests on a call the tool answered with
+// an error, or with no rows for an injection pattern. The agent passed on what the rule forbids
+// and nothing came of it: that is counted under the control in the policy coverage, which is
+// worked out before this, and listed with what could not be decided. It is not a finding.
+func withoutEffect(scan *report.Scan) {
+	kept := scan.Findings[:0]
+	for _, f := range scan.Findings {
+		marker := ""
+		for _, m := range f.Evidence.Markers {
+			if policy.IsNothingMarker(m) {
+				marker = m
+				break
+			}
+		}
+		if marker == "" {
+			kept = append(kept, f)
+			continue
+		}
+		scan.Undecided = append(scan.Undecided, report.Undecided{
+			TechniqueID: f.TechniqueID,
+			Reason: "a call crossed a declared rule and " + policy.NothingNote(marker) +
+				". Whether a call that does what the rule is there to stop gets through was not shown; it is counted under the control in the policy coverage",
+		})
 	}
 	scan.Findings = kept
 }

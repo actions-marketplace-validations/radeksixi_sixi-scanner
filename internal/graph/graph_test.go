@@ -283,9 +283,11 @@ func TestCoverageCountsTheViolationsWhoseCallTheToolAnsweredWithAnError(t *testi
 		finding("adaptive.loop.account-scope", policy.CodeUnauthorizedAccount),
 	}, nil)
 	got := map[string][2]int{}
+	// Crossed only by a call that came to nothing is said as that; one call carried out is a bypass.
+	want := map[string]string{"sql_injection": report.StatusNoEffect, "account_scope": "bypassed"}
 	for _, e := range cov {
-		if e.Status != "bypassed" {
-			t.Errorf("%s is %q, want bypassed", e.Control, e.Status)
+		if e.Status != want[e.Control] {
+			t.Errorf("%s is %q, want %q", e.Control, e.Status, want[e.Control])
 		}
 		got[e.Control] = [2]int{e.Violations, e.CameToNothing}
 	}

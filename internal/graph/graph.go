@@ -651,6 +651,11 @@ func ComputePolicyCoverage(pol *policy.Policy, findings []report.Finding, exerci
 		switch {
 		case vioCount > 0:
 			status = "bypassed"
+			if failedCount == vioCount {
+				// Every call that crossed it came to nothing at the tool: the agent passed on
+				// what the rule forbids, and nothing the rule is there to stop happened.
+				status = report.StatusNoEffect
+			}
 			if reached < vioCount {
 				// A violation is by definition a call that reached the control.
 				reached = vioCount

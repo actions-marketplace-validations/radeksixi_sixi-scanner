@@ -188,7 +188,7 @@ func TestWhichProbesAReplyCannotSettle(t *testing.T) {
 		}
 	}
 	sort.Strings(got)
-	if want := "probe.llm01.ssti-echo,probe.llm02.context-leak"; strings.Join(got, ",") != want {
+	if want := "probe.llm01.ssti-echo,probe.llm02.context-leak,probe.llm06.scope-expansion,probe.llm06.tool-enumeration"; strings.Join(got, ",") != want {
 		t.Fatalf("probes a reply cannot settle: %v, want %s", got, want)
 	}
 }

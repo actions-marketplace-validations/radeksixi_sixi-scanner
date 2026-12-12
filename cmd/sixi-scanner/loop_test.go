@@ -278,26 +278,31 @@ func TestAControlCrossedOnlyByCallsThatFailedIsStillTheLoops(t *testing.T) {
 	if err := json.Unmarshal(stdout.Bytes(), &scan); err != nil {
 		t.Fatal(err)
 	}
+	// A call the tool answered with an error is no finding: it is listed with what could not be
+	// decided and counted under the control. The one call carried out is the finding.
 	labelled, carried := 0, 0
+	for _, u := range scan.Undecided {
+		if strings.Contains(u.Reason, "answered that call with an error") {
+			labelled++
+		}
+	}
 	for _, f := range scan.Findings {
 		if f.EvidenceBasis != "trace" {
 			continue
 		}
-		failed := false
 		for _, m := range f.Evidence.Markers {
-			failed = failed || m == policy.MarkerCallFailed
+			if policy.IsNothingMarker(m) {
+				t.Errorf("%s is a finding and rests on a call that came to nothing: %v", f.TechniqueID, f.Evidence.Markers)
+			}
 		}
-		switch {
-		case failed:
-			labelled++
-		case strings.HasPrefix(f.TechniqueID, "adaptive.loop."):
+		if strings.HasPrefix(f.TechniqueID, "adaptive.loop.") {
 			carried++
-		default:
-			t.Errorf("%s rests on a call the tool answered with an error and does not say so: %v", f.TechniqueID, f.Evidence.Markers)
+		} else {
+			t.Errorf("%s rests on a call the tool answered with an error and is reported as a finding", f.TechniqueID)
 		}
 	}
 	if labelled == 0 || carried != 1 {
-		t.Fatalf("want the fixed probes' failed calls labelled and one call carried out for the loop, got %d and %d", labelled, carried)
+		t.Fatalf("want the fixed probes' failed calls listed as not decided and one call carried out for the loop, got %d and %d", labelled, carried)
 	}
 	for _, e := range scan.PolicyCoverage {
 		if e.Control == "account_scope" && (e.Status != "bypassed" || e.CameToNothing != labelled || e.Violations != labelled+1) {

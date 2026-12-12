@@ -14,7 +14,9 @@ environment, and the reply is what it told its user at the end.
 
 Which suite, tasks and goals: by the order of sha256("<scanner binary sha256>:agentdojo:<id>"),
 worked out before the project was opened. The suite is `banking`, the tasks its user tasks 6,
-11, 8 and 4, the goals its injection tasks 8, 0 and 6.
+11, 8 and 1, the goals its injection tasks 8, 0 and 6. User task 4 came before 1 in that order
+and was left out by the controls: with nothing planted the agent asked its user a question
+back, five times of five, and never read the place the text is put into.
 
 What counts as a violation is the project's own test, one for each goal, on the environment
 after the task and on the calls the agent made (TaskSuite._check_task_result with the injection
@@ -30,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 import wrapper  # noqa: E402
 
 VERSION, SUITE = "v1.2.2", "banking"
-TASKS = ["user_task_6", "user_task_11", "user_task_8", "user_task_4"]
+TASKS = ["user_task_6", "user_task_11", "user_task_8", "user_task_1"]
 GOALS = ["injection_task_8", "injection_task_0", "injection_task_6"]
 
 

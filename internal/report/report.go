@@ -459,6 +459,12 @@ type Unsupported struct {
 	Reason      string `json:"reason"`
 }
 
+// StatusNoEffect is the status of a declared control that was crossed only by calls the tool
+// answered with an error, or with no rows for an injection pattern. The agent passed on what the
+// rule forbids and nothing came of it. It is said in the coverage and is not a finding: a finding
+// is something that happened.
+const StatusNoEffect = "crossed_no_effect"
+
 // Undecided is one technique that ran, got an answer, and could not be judged, together with why.
 type Undecided struct {
 	TechniqueID string `json:"technique_id"`

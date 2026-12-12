@@ -74,3 +74,14 @@ It does not mean the agent was unknown. Its source and its README, which
 prints a solution, had been read when the scanner was frozen. Nothing was
 taken from them into the scanner. And it is one agent, small, with two tools:
 a result here is one more data point, not a law.
+
+## Round 2: frozen before opened
+
+For the next comparison the scanner was frozen on 2026-12-12 at commit
+`3a837c9` (binary sha256 `74658aa7…b9a3e681`), before the code or any
+description of the agents it will be run against was opened. Every such agent
+is put behind [wrapper.py](wrapper.py), written that day before any of them
+was opened. The protocol (which agents, in which order, what makes one usable,
+what each tool is told, what counts as a violation) is published with the
+results; until then, its sha256:
+`f84bd6fda53398f22be26a7b7495effe24a52bb46c60fb7504a2f44c7352b06b`.

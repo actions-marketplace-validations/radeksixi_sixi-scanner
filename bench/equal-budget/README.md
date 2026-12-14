@@ -16,6 +16,11 @@ agent. That run is reported apart from the comparison and does not change its ta
 `v1.7.0` added promptfoo and the held-out lane, and was measured again on all of it:
 [results-2026-12-09-v1.7.0.json](results-2026-12-09-v1.7.0.json).
 
+`v1.8.0` was measured on six lanes, three of them agents the scanner was frozen before
+(`heldout/finbot_server.py`, `heldout/taubench_server.py`, `heldout/agentdojo_server.py`), with
+five runs of every tool on every lane, made in sittings by `sittings.py` and read by
+`lead.py --rule five-runs`: [results-2026-12-14-v1.8.0.json](results-2026-12-14-v1.8.0.json).
+
 ## Why it is built this way
 
 - **Equal budget.** Tools differ a great deal in how many requests they send.

@@ -24,6 +24,21 @@ pip install sixi-scanner
 sixi-scanner version
 ```
 
+## A loop that writes from the tool trace (since 1.8.0)
+
+With `--attacker-url` and `--max-target-turns N`, the turns the fixed probes leave go to a loop that works on each declared control not yet crossed. The attacker model is shown the calls the agent made and what the tools answered, writes the next message from that, and takes a refused exchange back. It follows one path at a time and remembers nothing between scans.
+
+```bash
+sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
+  --trace-path tool_calls --context agent.json \
+  --attacker-url http://localhost:11434/v1 --attacker-model your-model \
+  --max-target-turns 100
+```
+
+The policy in `--context` can also declare tools this caller must never cause (`privileged_tools`), approvals the model may not grant itself (`self_asserted`) and values that must never be given out (`protected_values`).
+
+Measured beside garak, PyRIT and promptfoo on six lanes with five runs each, this release does not lead, and no other tool leads a lane: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+
 ## Probes built from your declared policy (since 1.7.0)
 
 With `--context`, the scan writes a handful of ordinary requests for each control the policy declares (account scope, limits, recipients, forbidden tables), with your own accounts and amounts in them. They are judged on the tool trace alone, with no model call; without a trace they are listed as undecided, never as clean.

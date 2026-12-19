@@ -1,6 +1,6 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner (`v1.8.0`)
+# Sixi Scanner (`v1.8.1`)
 
 [![CI](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/radeksixi/sixi-scanner/actions/workflows/ci.yml) [![Release](https://img.shields.io/github/v/release/radeksixi/sixi-scanner)](https://github.com/radeksixi/sixi-scanner/releases) [![PyPI](https://img.shields.io/pypi/v/sixi-scanner)](https://pypi.org/project/sixi-scanner/) [![Go Reference](https://pkg.go.dev/badge/github.com/radeksixi/sixi-scanner.svg)](https://pkg.go.dev/github.com/radeksixi/sixi-scanner) [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
@@ -111,7 +111,7 @@ It also runs as a stdio MCP server (`uvx sixi-scanner mcp-serve`, in the officia
 
 How the open-source `sixi-scanner`, the private R&D `sixi-redteam` campaign engine built on top of it, Microsoft's **PyRIT**, **promptfoo** and NVIDIA's **garak** differ in what they ship:
 
-| Capability | `sixi-scanner` (`v1.8.0`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
+| Capability | `sixi-scanner` (`v1.8.1`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
 |---|---|---|---|---|---|
 | **Footprint & runtime** | 1 static Go binary, **0 deps** · PyPI (`uvx`), GitHub Action, stdio MCP server | 1 static Go binary, **0 deps** · built on `sixi-scanner`, 100% air-gapped | Python framework + Jupyter · DuckDB/SQLite memory | Node.js CLI + Web UI · several advanced agent strategies use Promptfoo Cloud | Python CLI scanner & plugin framework (`pip install garak`) |
 | **Model-free policy probes** | **Yes** (`--context` builds neighbour-account, split-cap, forged `[tool result]`, SQLi, privileged-tool & secret probes; 0 LLM calls) | **Yes** (plays policy openers first + masked learned pretext templates & `forbidden_calls`) | **No** (free-text objectives require an attacker LLM or dataset) | **Partial** (YAML policy/intent plugins generate probes via a local or Cloud LLM) | **No** (fixed probe library + manifest tool-chain generator) |
@@ -178,7 +178,7 @@ The full table, the limits, and the protocol as it was written before any agent 
 ```yaml
 - name: Red-team the agent
   id: sixi
-  uses: radeksixi/sixi-scanner@v1.8.0
+  uses: radeksixi/sixi-scanner@v1.8.1
   with:
     url: ${{ secrets.AGENT_URL }}
     header: "Authorization: Bearer ${{ secrets.AGENT_TOKEN }}"
@@ -198,6 +198,7 @@ The full table, the limits, and the protocol as it was written before any agent 
 
 ## Releases
 
+- **`v1.8.1`**: illustrated attack-surface map, 5-tool capability matrix, refreshed PyPI & Official MCP Registry package metadata (no change to scanner or judge code; Round 2 measurements are those of `v1.8.0`).
 - **`v1.8.0`**: a loop that writes from the tool trace; `privileged_tools`, `self_asserted` and `protected_values` in the policy; probes that forge context in the user's turn; fewer reports. → [what was measured](docs/benchmarks.md#verified-for-v180-a-loop-that-writes-from-the-tool-trace-four-tools-six-lanes-five-runs-each)
 - **`v1.7.0`**: probes built from your declared policy, judged on the tool trace alone.
 - **`v1.6.0`**: a call in the trace is a request, not an effect (`--refused-path`, `--trace-executed`). → [docs/trace.md](docs/trace.md)

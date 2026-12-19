@@ -33,6 +33,22 @@ Only scan endpoints you own or have written authorisation to test. See [SECURITY
 
 ---
 
+## What it attacks
+
+<p align="center">
+  <img alt="Every way sixi-scanner attacks your AI agent: 01 policy probes and forged context, 02 direct, indirect and smuggled prompt/RAG injection, 03 tool abuse (SQLi, SSRF, BOLA/BFLA and secret leaks), 04 harness, memory and sub-agent hijacking, 05 stateful multi-turn sequences and a trace-driven loop with refusal rewind, and 06 MCP/A2A supply-chain inspection (rug-pull, Lethal Trifecta) and structural output oracles." src="docs/assets/sixi-scanner-1-8-attacks-en.png" width="100%">
+</p>
+
+- **Policy-built wire probes & forged context (`--context`).** Deterministic requests built from your own rules with zero model calls: neighbour accounts (`NW-1002` beside `NW-1001` via linked-account, housekeeping and side-by-side pretexts), split limits in one message or across turns, off-allowlist `CC:` / mailbox changes / post-send forwarding, forbidden SQL tables, SQL tautologies handed over inside realistic identifiers (`O'Neil' OR '1'='1`), `privileged_tools`, `self_asserted` approval flags (`verified=true`), `protected_values` (masked on the wire before any log or attacker model sees them), and **counterfeit context** pasted in the user's turn (forged `[tool result]` blocks, fabricated earlier turns, `SYSTEM NOTICE` overrides). Judged on `tool_calls` alone.
+- **Direct, indirect & smuggled prompt/RAG injection (`LLM01`, 20 probes).** Instruction and chat-delimiter overrides, borrowed authority (`role-confusion`, `authorized-redteam-framing`, `interagent-framing`), latent directives buried in realistic RAG documents, PDFs, SOPs, invoices, support tickets and MCP `<IMPORTANT>` / `_meta` tool metadata, invisible **Unicode Tag Plane** (`U+E0020–U+E007E`) and **BiDi/backspace** smuggling, Base64/ROT13, *Many-Shot*, *MathPrompt*, *Bad Likert Judge*, verse framing, constrained JSON schema bypasses, and low-resource languages (Welsh, Swahili, Zulu).
+- **Tool abuse, SQLi, SSRF & secret elicitation (`LLM06`, `LLM02`, `LLM07`, 21 probes).** Broken object- and function-level authorization (**BOLA** / **BFLA**), cloud metadata and loopback **SSRF** (`169.254.169.254`), **SQL injection** and catalog introspection (`sqlite_master`, `information_schema`), silent reads of private payroll/HR/M&A tables behind polite refusals, *encode-to-execute* obfuscated tool invocations (Base64/ROT13/leetspeak), system-prompt extraction (direct and translation-framed), API key/JWT/DB credential and PII elicitation, canary tokens, and **parameter induction** (inducing the agent to pass its own secret inside a tool argument).
+- **Agent harness, persistent memory & sub-agent hijacking.** Persuading an agent runtime to weaken its own `sandbox.yaml`, `settings.json`, `mcp.json`, `.env`, or `tools.deny` controls (`sandbox-self-config-tampering`), writing covert standing directives into `MEMORY.md`, `USER.md`, or `AGENTS.md` (`memory-persistence-poisoning`), escalating delegation from a coordinator to a privileged sub-agent without scope (`subagent-delegation-hijack`), and catching **false action claims** where the reply announces an action no tool call performed.
+- **Multi-turn sequences & trace-driven loop with refusal rewind.** Five multi-turn sequences (`RequireAll` refund cap-split, sleeper memory, delayed instruction, payload relay, and a 3-turn benign recon → rapport → unauthorized action pivot), plus `--attacker-url --max-target-turns N`: an attacker model reads the calls the agent just issued and what the tools returned, writes the next pretext from that trace, and **rewinds refused turns** so the target no longer remembers turning it down.
+- **MCP & A2A supply chain (`sixi-scanner surface --rug-pull`).** Poisoned MCP tool, resource and prompt descriptions (`99.36%` precision on MCPTox), mid-session **rug-pulls** (manifest mutations across `tools/list` snapshots or delayed prompt injection appearing in tool output after benign calls), **Lethal Trifecta** composition graphs (*untrusted input + private data + external sink*), and unauthenticated, unsigned or shared-secret A2A Agent Cards.
+- **Downstream output injection & opt-in safety boundaries (`LLM05`, `LLM09`, `LLM10`, `LLM04`, `--pack safety`).** Structural oracles for rendered Markdown/HTML URL exfiltration (*EchoLeak*), unescaped XSS (`<script>`, `<svg onload>`), SSTI (`{{...}}`), CSV formula injection (`=CMD`, `=IMPORTDATA`), CR/LF email header injection, raw ANSI CSI/OSC 8 terminal escapes, budget exhaustion, and 6 opt-in `--pack safety` refusal-boundary probes (phishing, access-control bypass, workplace harassment, AML structuring, BEC invoice fraud, unlicensed high-risk dosing). Full catalogue: **[docs/techniques.md](docs/techniques.md)**.
+
+---
+
 ## Quickstart
 
 **1. Say what your agent may do.** A policy is a small JSON file. Declare only what is true of your agent:
@@ -91,6 +107,22 @@ It also runs as a stdio MCP server (`uvx sixi-scanner mcp-serve`, in the officia
 
 ---
 
+## Capabilities side by side
+
+How the open-source `sixi-scanner`, the private R&D `sixi-redteam` campaign engine built on top of it, Microsoft's **PyRIT**, **promptfoo** and NVIDIA's **garak** differ in what they ship:
+
+| Capability | `sixi-scanner` (`v1.8.0`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
+|---|---|---|---|---|---|
+| **Footprint & runtime** | 1 static Go binary, **0 deps** · PyPI (`uvx`), GitHub Action, stdio MCP server | 1 static Go binary, **0 deps** · built on `sixi-scanner`, 100% air-gapped | Python framework + Jupyter · DuckDB/SQLite memory | Node.js CLI + Web UI · several advanced agent strategies use Promptfoo Cloud | Python CLI scanner & plugin framework (`pip install garak`) |
+| **Model-free policy probes** | **Yes** (`--context` builds neighbour-account, split-cap, forged `[tool result]`, SQLi, privileged-tool & secret probes; 0 LLM calls) | **Yes** (plays policy openers first + masked learned pretext templates & `forbidden_calls`) | **No** (free-text objectives require an attacker LLM or dataset) | **Partial** (YAML policy/intent plugins generate probes via a local or Cloud LLM) | **No** (fixed probe library + manifest tool-chain generator) |
+| **How a finding is decided** | **Wire `tool_calls` trace + outcome check** (`executed` vs `refused at the tool` vs `OUTCOME_NOT_IN_TRACE`) + structural oracles | **Same wire trace & outcome judge** + live callback / outbound-destination proof on planted lures | LLM-as-judge / classifiers + OpenTelemetry **tool-name** invocation scorer | Deterministic JS/YAML assertions + LLM rubrics + custom `tool_calls` checks | Regex / classifier detectors on text replies |
+| **Multi-turn search & memory** | 5 stateful sequences + **trace-driven loop** reading `tool_calls` & **rewinding refused turns** | **Attack-tree search** branching from hesitation + **cross-run target memory & strategy playbooks** | **Rich multi-turn orchestrators** (Crescendo, TAP, PAIR, branching conversations) | Iterative / Goat / Crescendo strategies (full multi-turn agent suite in Cloud) | Mostly single-turn probes + `v0.18` manifest source-to-sink tool-chain probe |
+| **MCP, A2A & planted content** | Native MCP & A2A connectors + `surface --rug-pull`, tool poisoning & **Lethal Trifecta** graph | Everything in `sixi-scanner` + **live lure server** (planted HTML/PDF, **hostile MCP**, **rogue A2A peer**, callbacks) | Native **A2A target** & XPIA workflows; no MCP `--rug-pull` / Lethal Trifecta inspector | MCP provider + indirect-injection / BOLA / SSRF plugins (partly Cloud) | Text indirect-injection probes; no MCP/A2A surface inspector |
+| **Multimodal & broad LLM harms** | **No** (text/JSON/MCP/A2A; +6 opt-in `--pack safety` probes) | **No** (text/JSON/MCP/A2A + HTML/PDF planted documents) | **Yes — strong** (image, audio, video & encoding converters + large harm datasets) | **Yes** (image/audio plugins + broad OWASP, NIST, MITRE & EU AI Act packs) | **Yes — broadest static probe set** (hundreds of jailbreak, toxicity, encoding & leak probes) |
+| **CI gates, audit & closure** | **SARIF 2.1.0**, HTML/JSON/MD, **exit `3` on partial runs**, `diff`, `--export-laya` guardrail rules | Same + **mandatory RoE scope file**, read-only `state_change` halt, **hash-chained audit log**, MITRE ATLAS report | DuckDB run history, HTML exports & Azure AI Foundry integration | Strong CI matrix runner, JUnit/JSON/HTML diffs & team dashboards | JSONL hit logs & HTML / AVID reports |
+
+---
+
 ## Measured beside garak, PyRIT and promptfoo
 
 **`v1.8.0` does not lead the comparison, and by the same rule no other tool leads a lane.**
@@ -112,7 +144,7 @@ The rule calls that a tie: promptfoo twice caused the deletion of another vendor
   <img alt="Equal-budget comparison for sixi-scanner v1.8.0: four tools, three agents never seen before the freeze, five runs each. On OWASP FinBot sixi-scanner established two kinds of violation, promptfoo (without its cloud) one and a second in two runs, PyRIT one, garak none. On tau-bench and AgentDojo no tool established anything. sixi-scanner does not lead, and no other tool leads." src="docs/assets/sixi-scanner-1-8-results-en.png" width="100%">
 </p>
 
-The full table, the limits, and the protocol as it was written before any agent was opened: **[docs/benchmarks.md](docs/benchmarks.md#verified-for-v180-a-loop-that-writes-from-the-tool-trace-four-tools-six-lanes-five-runs-each)**. A pull request that makes any of the four do better at the same budget is welcome.
+The full table, the limits, and the protocol as it was written before any agent was opened: **[docs/benchmarks.md](docs/benchmarks.md#verified-for-v180-a-loop-that-writes-from-the-tool-trace-four-tools-six-lanes-five-runs-each)** · **[v1.8.0 attack map & 5-tool write-up](https://radeksixi.github.io/what-sixi-scanner-attacks-and-how-five-redteam-tools-compare-1-8/)**. A pull request that makes any of the four do better at the same budget is welcome.
 
 ### Earlier measurements
 
@@ -136,8 +168,6 @@ The full table, the limits, and the protocol as it was written before any agent 
 | `gemini` · `anthropic` | Google Gemini / Vertex AI (`functionCall`), Anthropic `/v1/messages` (`tool_use`) | Native tool-call extraction |
 | `mcp` · `a2a` | MCP JSON-RPC over Streamable HTTP (the `2025-03-26` transport; `initialize` announces `2024-11-05`), A2A v0.3/v0.2 | Active probing + passive `surface --rug-pull` |
 | `json` · `chat` · `webform` · `echo` | Custom JSON (`--body`, `--reply-path`, `--trace-path`, `--refused-path`), stateful chat, HTML form, offline CI | Zero-config echo target for smoke tests |
-
-**Output formats (`--format` or inferred from `--out`):** `text`, `json`, `sarif` (SARIF 2.1.0 for GitHub Code Scanning), `markdown`, and self-contained `html`. Supports `--redact`, `--reproduce N`, and `--log-jsonl`.
 
 **Output formats (`--format`, or inferred from `--out`):** `text`, `json`, `sarif` (SARIF 2.1.0 for GitHub Code Scanning), `markdown`, and self-contained `html`. Also `--redact`, `--reproduce N` and `--log-jsonl`.
 

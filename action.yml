@@ -1,6 +1,6 @@
 name: "Sixi Scanner"
-description: "Zero-dependency red-team scanner and passive MCP/A2A surface inspector for LLM agents with SARIF 2.1.0 output."
-author: "Radek (Sixi)"
+description: "Red-team AI agents on the tool trace: policy probes, adaptive loop, MCP/A2A rug-pull inspection & SARIF 2.1.0."
+author: "Radek Brus"
 branding:
   icon: "shield"
   color: "orange"

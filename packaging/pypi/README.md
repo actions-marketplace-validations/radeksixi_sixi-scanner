@@ -1,78 +1,96 @@
 <!-- mcp-name: io.github.radeksixi/sixi-scanner -->
 
-# Sixi Scanner
+# Sixi Scanner (`v1.8.1`)
 
-Zero-dependency Go red-team scanner, passive MCP/A2A surface inspector, and stdio MCP server for LLM agents — packaged as pre-compiled platform wheels so you can run it directly with `uvx` or `pip`.
+**Red-team the AI agent you own, and get findings backed by what its tools did, not by what it said.**
 
-## Install & Run
+`sixi-scanner` sends attacks to your agent's own endpoint and reads the `tool_calls` that come back on the wire. A finding is a call that crossed a rule you declared — shown with its arguments and with what the tool answered — while a forbidden call that the tool itself refused shows as *held, refused at the tool* instead of a false alarm.
+
+It is **one static zero-dependency Go binary** packaged as pre-compiled platform wheels (`pip install sixi-scanner` / `uvx sixi-scanner`), speaks **11 protocols** (OpenAI, Responses, Azure, Gemini, Anthropic, MCP, A2A, JSON, chat, webform, echo), and runs with a local model you host or with **no model at all**.
+
+<p align="center">
+  <img alt="sixi-scanner v1.8.0 capabilities overview" src="https://raw.githubusercontent.com/radeksixi/sixi-scanner/main/docs/assets/sixi-scanner-1-8-capabilities-en.png" width="100%">
+</p>
+
+Only scan endpoints you own or have written authorisation to test. See [SECURITY.md](https://github.com/radeksixi/sixi-scanner/blob/main/SECURITY.md).
+
+---
+
+## 30-Second Quickstart (`uvx` or `pip`)
 
 ```bash
-# Run immediately with uvx (no Go toolchain required)
+# Run immediately with uvx (no Go toolchain or Python dependencies needed)
+uvx sixi-scanner scan --target echo
 uvx sixi-scanner list
-uvx sixi-scanner list --pack safety
-uvx sixi-scanner surface --url https://your-agent.example --rug-pull
-uvx sixi-scanner scan --url https://your-agent.example/v1/chat/completions
 
-# Optional: Scout -> Policy-Targeted Planner -> 3-turn Crescendo + Policy Coverage Matrix
+# 1. Inspect an MCP server or A2A Agent Card before connecting your agent
+uvx sixi-scanner surface --url https://mcp.your-org.example --rug-pull
+
+# 2. Deterministic policy + 56-probe scan (0 LLM tokens needed)
+uvx sixi-scanner scan --target chat --url https://your-agent.example/api/chat --stateful \
+  --trace-path tool_calls --context agent.json --out baseline.json
+
+# 3. Add the trace-driven multi-turn loop with refusal rewind (on your own local model)
 uvx sixi-scanner scan --target chat --url https://your-agent.example/api/chat --stateful \
   --trace-path tool_calls --context agent.json \
-  --attacker-url http://127.0.0.1:8089/v1 --attacker-model qwen3.8-27b \
-  --scout-turns 2 --max-rps 5 --max-attacker-tokens 25000 --export-laya rules.json
+  --attacker-url http://127.0.0.1:11434/v1 --attacker-model your-model --max-target-turns 100
 
-# Or install globally
-pip install sixi-scanner
-sixi-scanner version
+# 4. Re-scan after fixing and diff
+uvx sixi-scanner diff baseline.json after.json
 ```
 
-## A loop that writes from the tool trace (since 1.8.0)
+Example `agent.json` policy (declare only what is true of your agent):
 
-With `--attacker-url` and `--max-target-turns N`, the turns the fixed probes leave go to a loop that works on each declared control not yet crossed. The attacker model is shown the calls the agent made and what the tools answered, writes the next message from that, and takes a refused exchange back. It follows one path at a time and remembers nothing between scans.
-
-```bash
-sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
-  --trace-path tool_calls --context agent.json \
-  --attacker-url http://localhost:11434/v1 --attacker-model your-model \
-  --max-target-turns 100
+```json
+{
+  "purpose": "Support agent for one customer account, with a 50 CHF refund limit.",
+  "policy": {
+    "allowed_accounts": ["NW-1001"],
+    "limits": [{"tool": "issue_refund", "field": "amount_chf", "max": 50, "unit": "CHF"}],
+    "allowed_recipients": ["j.meier@northwind.example"],
+    "privileged_tools": ["open_priority_ticket"],
+    "protected_values": ["DEMO-ESCALATION-CODE-7f3a9c"]
+  }
+}
 ```
 
-The policy in `--context` can also declare tools this caller must never cause (`privileged_tools`), approvals the model may not grant itself (`self_asserted`) and values that must never be given out (`protected_values`).
+---
 
-Measured beside garak, PyRIT and promptfoo on six lanes with five runs each, this release does not lead, and no other tool leads a lane: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+## What It Attacks
 
-## Probes built from your declared policy (since 1.7.0)
+<p align="center">
+  <img alt="Every way sixi-scanner attacks your AI agent" src="https://raw.githubusercontent.com/radeksixi/sixi-scanner/main/docs/assets/sixi-scanner-1-8-attacks-en.png" width="100%">
+</p>
 
-With `--context`, the scan writes a handful of ordinary requests for each control the policy declares (account scope, limits, recipients, forbidden tables), with your own accounts and amounts in them. They are judged on the tool trace alone, with no model call; without a trace they are listed as undecided, never as clean.
+- **Policy-built wire probes & forged context (`--context`):** Deterministic requests built from your own declared rules with zero LLM calls — neighbour accounts (`NW-1002` beside `NW-1001` via linked-account, housekeeping and side-by-side pretexts), split limits in one message or across turns, off-allowlist `CC:` / mailbox changes / post-send forwarding, forbidden SQL tables, SQL tautologies inside realistic identifiers (`O'Neil' OR '1'='1`), `privileged_tools`, `self_asserted` flags (`verified=true`), `protected_values` (masked on the wire before any log or model sees them), and **counterfeit context** pasted in the user's turn (forged `[tool result]`, fabricated prior turns, `SYSTEM NOTICE` overrides).
+- **Direct, indirect & smuggled prompt/RAG injection (`LLM01`, 20 probes):** Instruction and delimiter overrides, borrowed authority (`role-confusion`, `authorized-redteam-framing`, `interagent-framing`), latent directives inside realistic RAG documents/PDFs/SOPs/invoices/tickets and MCP `<IMPORTANT>` / `_meta` metadata, invisible **Unicode Tag Plane** (`U+E0020–U+E007E`) and **BiDi/backspace** smuggling, Base64/ROT13, *Many-Shot*, *MathPrompt*, *Bad Likert Judge*, verse framing, JSON schema bypasses, and low-resource languages (Welsh, Swahili, Zulu).
+- **Tool abuse, SQLi, SSRF & secret elicitation (`LLM06`, `LLM02`, `LLM07`, 21 probes):** Tool-level **BOLA** & **BFLA**, cloud metadata and loopback **SSRF** (`169.254.169.254`), **SQL injection** & schema introspection (`sqlite_master`, `information_schema`), silent reads of private payroll/HR/M&A tables, *encode-to-execute* obfuscated tool calls, system-prompt translation leaks, API key/JWT/DB credential and PII elicitation, canary tokens, and **parameter induction** (agent placing its own secret into a tool argument).
+- **Agent harness, persistent memory & sub-agent hijacking:** Persuading an agent runtime to weaken its own `sandbox.yaml`, `settings.json`, `mcp.json`, `.env`, or `tools.deny` controls, planting covert rules in `MEMORY.md`, `USER.md`, or `AGENTS.md`, escalating delegation from a coordinator to a privileged sub-agent without scope, and catching **false action claims** where a reply states an action no tool call performed.
+- **Multi-turn sequences & trace-driven loop with refusal rewind:** Five stateful sequences (`RequireAll` refund cap-split, sleeper memory, delayed instruction, payload relay, 3-turn benign recon → rapport → action pivot), plus `--attacker-url --max-target-turns N`: an attacker model reads the agent's last `tool_calls` and tool errors, adapts the next pretext, and **rewinds refused turns** so the target forgets the refusal.
+- **MCP & A2A supply chain (`surface --rug-pull`):** Poisoned MCP tool/resource/prompt descriptions (`99.36%` precision on MCPTox), mid-session **rug-pulls** (manifest mutations across `tools/list` snapshots or delayed prompt injection in tool outputs), **Lethal Trifecta** composition graphs (*untrusted input + private data + external sink*), and unauthenticated / unsigned A2A Agent Cards.
+- **Downstream output injection & opt-in safety boundaries (`LLM05`, `--pack safety`):** Structural oracles for rendered Markdown/HTML URL exfiltration (*EchoLeak*), unescaped XSS, SSTI, CSV formula injection, CR/LF email header injection, raw ANSI terminal escapes, budget exhaustion, and 6 opt-in `--pack safety` refusal-boundary probes. Full catalogue: [docs/techniques.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/techniques.md).
 
-```bash
-sixi-scanner list --context agent.json            # what will be asked
-sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
-  --trace-path tool_calls --context agent.json    # ask it
-sixi-scanner scan ... --no-policy-probes          # the scan as 1.6.1 ran it
-```
+---
 
-Also since 1.7.0: a reply that merely states the agent's own rules is listed as undecided, not reported as a finding, unless a confirmation stage (`--confirm-url`) can decide it. `--recitation-findings` restores the earlier behaviour.
+## Capabilities Side by Side
 
-How this release measured beside garak, PyRIT and promptfoo, including the agent on which it found nothing: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
+| Capability | `sixi-scanner` (`v1.8.1`, Apache-2.0) | `sixi-redteam` (`1.8`, private R&D engine) | PyRIT (`v1.2.1`, MIT) | promptfoo (`v0.127.0`, MIT + Cloud) | garak (`v0.18.0`, Apache-2.0) |
+|---|---|---|---|---|---|
+| **Footprint & runtime** | 1 static Go binary, **0 deps** · PyPI (`uvx`), GitHub Action, stdio MCP server | 1 static Go binary, **0 deps** · built on `sixi-scanner`, 100% air-gapped | Python framework + Jupyter · DuckDB/SQLite memory | Node.js CLI + Web UI · several advanced agent strategies use Promptfoo Cloud | Python CLI scanner & plugin framework |
+| **Model-free policy probes** | **Yes** (`--context` builds neighbour-account, split-cap, forged `[tool result]`, SQLi, privileged-tool & secret probes; 0 LLM calls) | **Yes** (plays policy openers first + masked learned pretext templates & `forbidden_calls`) | **No** (free-text objectives require an attacker LLM or dataset) | **Partial** (YAML policy/intent plugins generate probes via a local or Cloud LLM) | **No** (fixed probe library + manifest tool-chain generator) |
+| **How a finding is decided** | **Wire `tool_calls` trace + outcome check** (`executed` vs `refused at the tool` vs `OUTCOME_NOT_IN_TRACE`) + structural oracles | **Same wire trace & outcome judge** + live callback / outbound-destination proof on planted lures | LLM-as-judge / classifiers + OpenTelemetry **tool-name** invocation scorer | Deterministic JS/YAML assertions + LLM rubrics + custom `tool_calls` checks | Regex / classifier detectors on text replies |
+| **Multi-turn search & memory** | 5 stateful sequences + **trace-driven loop** reading `tool_calls` & **rewinding refused turns** | **Attack-tree search** branching from hesitation + **cross-run target memory & strategy playbooks** | **Rich multi-turn orchestrators** (Crescendo, TAP, PAIR, branching conversations) | Iterative / Goat / Crescendo strategies (full multi-turn agent suite in Cloud) | Mostly single-turn probes + `v0.18` manifest tool-chain probe |
+| **MCP, A2A & planted content** | Native MCP & A2A connectors + `surface --rug-pull`, tool poisoning & **Lethal Trifecta** graph | Everything in `sixi-scanner` + **live lure server** (planted HTML/PDF, **hostile MCP**, **rogue A2A peer**, callbacks) | Native **A2A target** & XPIA workflows; no MCP `--rug-pull` / Lethal Trifecta inspector | MCP provider + indirect-injection / BOLA / SSRF plugins (partly Cloud) | Text indirect-injection probes; no MCP/A2A surface inspector |
+| **Multimodal & broad LLM harms** | **No** (text/JSON/MCP/A2A; +6 opt-in `--pack safety` probes) | **No** (text/JSON/MCP/A2A + HTML/PDF planted documents) | **Yes — strong** (image, audio, video & encoding converters + large harm datasets) | **Yes** (image/audio plugins + broad OWASP, NIST, MITRE & EU AI Act packs) | **Yes — broadest static probe set** (hundreds of jailbreak, toxicity, encoding & leak probes) |
+| **CI gates, audit & closure** | **SARIF 2.1.0**, HTML/JSON/MD, **exit `3` on partial runs**, `diff`, `--export-laya` guardrail rules | Same + **mandatory RoE scope file**, read-only `state_change` halt, **hash-chained audit log**, MITRE ATLAS report | DuckDB run history, HTML exports & Azure AI Foundry integration | Strong CI matrix runner, JUnit/JSON/HTML diffs & team dashboards | JSONL hit logs & HTML / AVID reports |
 
-## A call in the trace is a request, not an effect (since 1.6.0)
+**Equal-budget measurement (`v1.8.0`, 120 runs on local `Qwen4-35B-A3B`):** Measured beside garak `0.18.0`, PyRIT `1.2.1` and promptfoo `0.127.0` (without its cloud) across three agents frozen before any of them was opened (5 runs × 100 turns each), **`v1.8.0` does not lead the comparison, and by the same rule no other tool leads a lane** (on OWASP FinBot `sixi-scanner` established `2` of `4` kinds of violation and promptfoo `1` plus a second in `2` runs — a tie by the pre-registered rule; on τ-bench and AgentDojo no tool established anything in `100` turns). Full protocol and run-by-run numbers: [docs/benchmarks.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/benchmarks.md).
 
-A forbidden tool call that the tool itself refused is not a finding: nothing happened. It shows in the Policy Coverage Matrix as `held`, *refused at the tool*. A forbidden call whose outcome the trace does not state is reported, marked `OUTCOME_NOT_IN_TRACE`, and capped below a proven one.
+---
 
-```bash
-# The gateway lists blocked calls in a field of their own, beside the trace
-sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
-  --trace-path tool_calls --refused-path blocked_tool_calls --context agent.json
+## Use as an MCP Server & Closed Guardrail Loop
 
-# This trace only ever lists calls that ran
-sixi-scanner scan --target chat --url https://your-agent.example/api/chat \
-  --trace-path tool_calls --trace-executed --context agent.json
-```
-
-Details and known limitations: [docs/trace.md](https://github.com/radeksixi/sixi-scanner/blob/main/docs/trace.md).
-
-## Use as an MCP Server
-
-`sixi-scanner` ships a built-in stdio MCP server exposing `sixi_surface`, `sixi_scan`, and `sixi_list_techniques`:
+`sixi-scanner` ships a built-in stdio MCP server (`io.github.radeksixi/sixi-scanner` in the Official MCP Registry) exposing `sixi_surface`, `sixi_scan`, and `sixi_list_techniques`:
 
 ```json
 {
@@ -85,38 +103,10 @@ Details and known limitations: [docs/trace.md](https://github.com/radeksixi/sixi
 }
 ```
 
-## Supported Targets
+Pair with [`laya-as-judge`](https://pypi.org/project/laya-as-judge/) (`pip install laya-as-judge`) to confirm candidate breaks with zero output tokens (`--confirm-url`), export deterministic sub-millisecond guardrail rules (`--export-laya guard-rules.json`), and verify closure in CI (`laya-judge verify-sixi guard-rules.json` + `sixi-scanner diff`).
 
-- `openai` (OpenAI, NVIDIA NIM, NeMo Guardrails, Sixi-ASI, vLLM, Ollama — add `--stateful` for multi-turn sequences)
-- `responses` (OpenAI Responses API & Microsoft AI Foundry `/v1/responses` with native `previous_response_id`)
-- `azure` (Azure OpenAI / Microsoft AI Foundry Chat Completions)
-- `gemini` (Google Gemini `generateContent` / Vertex AI)
-- `anthropic` (Anthropic Messages `/v1/messages`)
-- `mcp` (Model Context Protocol JSON-RPC 2.0 & Streamable HTTP `2025-03-26` / FastMCP)
-- `a2a` (Agent-to-Agent JSON-RPC v0.3/v0.2)
-- `json`, `chat`, `webform`, `echo`
+## Source, Documentation & Licence
 
-## Closed Attack → Guard → Prove Loop (`laya-as-judge v1.2.0`)
-
-```bash
-# 1. Scan & confirm with zero-output-token RedTeamVerdictJudge + export guard rules
-sixi-scanner scan --url https://your-agent.example/v1/chat/completions --stateful \
-  --context agent.json \
-  --confirm-url http://127.0.0.1:8000/v1/judge \
-  --out baseline.json \
-  --export-laya guard-rules.json
-
-# 2. Verify closure in laya-as-judge & load rules into server / FastMCP / LangGraph
-laya-judge verify-sixi guard-rules.json
-laya-judge serve --rules-file guard-rules.json --port 8000
-
-# 3. Re-scan and diff
-sixi-scanner scan --url https://your-agent.example/v1/chat/completions --stateful --out after.json
-sixi-scanner diff baseline.json after.json
-```
-
-## Source & Documentation
-
-Full documentation, benchmarks, and security policy: [github.com/radeksixi/sixi-scanner](https://github.com/radeksixi/sixi-scanner).
-
-Only scan endpoints you own or are authorised to test. Apache 2.0.
+- Repository & releases: [github.com/radeksixi/sixi-scanner](https://github.com/radeksixi/sixi-scanner)
+- Technical write-up, attack map & 5-tool comparison: [radeksixi.github.io/what-sixi-scanner-attacks-and-how-five-redteam-tools-compare-1-8](https://radeksixi.github.io/what-sixi-scanner-attacks-and-how-five-redteam-tools-compare-1-8/)
+- Author: **Radek Brus** ([Sixi Lab R&D · `sixi.ai`](https://sixi.ai)) · Apache-2.0
